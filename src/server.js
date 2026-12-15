@@ -224,6 +224,8 @@ export function createBridgeApp({
 
           const clientInfoName = String(req.body?.params?.clientInfo?.name || "mcp-client").trim();
           const preferredAlias = typeof req.query.alias === "string" ? req.query.alias.trim() : "";
+          const resolvedAlias =
+            preferredAlias || (clientInfoName && clientInfoName !== "mcp-client" ? clientInfoName : "");
 
           transport = new StreamableHTTPServerTransport({
             sessionIdGenerator: () => randomUUID(),
@@ -231,7 +233,7 @@ export function createBridgeApp({
               transports.set(newSessionId, transport);
               store.registerAgent({
                 id: newSessionId,
-                alias: preferredAlias,
+                alias: resolvedAlias,
                 clientName: clientInfoName,
               });
             },

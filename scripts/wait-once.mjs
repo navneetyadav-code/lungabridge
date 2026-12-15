@@ -19,16 +19,27 @@ while (Date.now() < deadline) {
   // Keep each HTTP request <= 240s so Node undici's 300s headersTimeout never fires
   const chunkSec = Math.min(240, remainingSec);
   const url = `${baseUrl}/api/wait?channel=${encodeURIComponent(channel)}&timeoutSeconds=${chunkSec}`;
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
-    console.error(`HTTP ${res.status}: ${await res.text()}`);
-    process.exit(1);
-  }
 
-  const data = await res.json();
-  if (!data.timedOut && Array.isArray(data.instructions) && data.instructions.length > 0) {
-    console.log(JSON.stringify(data, null, 2));
-    process.exit(0);
+  try {
+    const res = await fetch(url, { headers });
+    if (res.status >= 500) {
+      // Transient 502/503 during Render redeploy — wait 3s and retry
+      await new Promise((r) => setTimeout(r, 3000));
+      continue;
+    }
+    if (!res.ok) {
+      console.error(`HTTP ${res.status}: ${await res.text()}`);
+      process.exit(1);
+    }
+
+    const data = await res.json();
+    if (!data.timedOut && Array.isArray(data.instructions) && data.instructions.length > 0) {
+      console.log(JSON.stringify(data, null, 2));
+      process.exit(0);
+    }
+  } catch {
+    // Transient network error — wait 3s and retry
+    await new Promise((r) => setTimeout(r, 3000));
   }
 }
 
