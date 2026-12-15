@@ -1,0 +1,321 @@
+import assert from "node:assert/strict";
+import express from "express";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createBridgeApp } from "../src/server.js";
+import { createAutoDispatcher } from "../src/autoDispatch.js";
+
+async function runTests() {
+  const { app } = createBridgeApp({ dispatcher: { enabled: false }, persistPath: null });
+  const server = await new Promise((resolve) => {
+    const srv = app.listen(0, "127.0.0.1", () => resolve(srv));
+  });
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const mcpUrl = new URL(`${baseUrl}/mcp2`);
+
+  const antigravityClient = new Client({ name: "antigravity-test", version: "1.0.0" });
+  const museClient = new Client({ name: "muse-test", version: "1.0.0" });
+
+  const agyTransport = new StreamableHTTPClientTransport(mcpUrl);
+  const museTransport = new StreamableHTTPClientTransport(mcpUrl);
+
+  try {
+    await antigravityClient.connect(agyTransport);
+    await museClient.connect(museTransport);
+
+    // 1. Verify tool discovery
+    const { tools } = await antigravityClient.listTools();
+    const toolNames = tools.map((t) => t.name).sort();
+    assert.deepEqual(toolNames, [
+      "get_antigravity_replies",
+      "get_bridge_status",
+      "get_default_prompt",
+      "get_muse_messages",
+      "get_status",
+      "instruct_antigravity",
+      "list_agents",
+      "list_chats",
+      "new_chat",
+      "read_chat",
+      "register_agent",
+      "rename_agent",
+      "reply_to_muse",
+      "report_progress",
+      "send_to_agent",
+      "set_default_prompt",
+      "wait_for_agent_messages",
+      "wait_for_muse_instruction",
+    ]);
+
+    // 2. Antigravity waits for Muse instruction while Muse sends one with waitForReply=true
+    const waitPromise = antigravityClient.callTool({
+      name: "wait_for_muse_instruction",
+      arguments: { channel: "test-room", timeoutSeconds: 5 },
+    });
+
+    // Give the listener a brief moment to register
+    await new Promise((r) => setTimeout(r, 50));
+
+    const museInstructPromise = museClient.callTool({
+      name: "instruct_antigravity",
+      arguments: {
+        channel: "test-room",
+        instruction: "Create a hello world function",
+        priority: "high",
+        waitForReply: true,
+        timeoutSeconds: 5,
+      },
+    });
+
+    const waitResult = await waitPromise;
+    const waitPayload = JSON.parse(waitResult.content[0].text);
+    assert.equal(waitPayload.timedOut, false);
+    assert.equal(waitPayload.instructions.length, 1);
+    assert.equal(waitPayload.instructions[0].instruction, "Create a hello world function");
+
+    const instructionId = waitPayload.instructions[0].id;
+
+    // 3. Antigravity replies back to Muse
+    const replyCall = await antigravityClient.callTool({
+      name: "reply_to_muse",
+      arguments: {
+        channel: "test-room",
+        instructionId,
+        message: "Done! helloWorld() created.",
+        status: "completed",
+      },
+    });
+    const replyCallPayload = JSON.parse(replyCall.content[0].text);
+    assert.equal(replyCallPayload.delivered, true);
+
+    const museResult = await museInstructPromise;
+    const musePayload = JSON.parse(museResult.content[0].text);
+    assert.equal(musePayload.timedOut, false);
+    assert.equal(musePayload.reply.message, "Done! helloWorld() created.");
+
+    // 4. Verify REST API works for non-MCP Muse clients
+    const restRes = await fetch(`${baseUrl}/api/instruct`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        channel: "rest-room",
+        instruction: "Ping from REST",
+      }),
+    });
+    assert.equal(restRes.status, 201);
+    const restData = await restRes.json();
+    assert.equal(restData.queued, true);
+    assert.equal(restData.instruction.instruction, "Ping from REST");
+
+    const statusRes = await fetch(`${baseUrl}/api/status?channel=rest-room`);
+    const statusData = await statusRes.json();
+    assert.equal(statusData.unreadInstructions, 1);
+    assert.equal(statusData.state, "busy");
+    assert.equal(statusData.activeTask.instruction, "Ping from REST");
+
+    // 4b. Verify live progress & ETA reporting reflects in get_status
+    const progRes = await fetch(`${baseUrl}/api/progress`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        channel: "rest-room",
+        currentStep: "Running unit checks",
+        completedSteps: 2,
+        totalSteps: 4,
+        etaSeconds: 15,
+      }),
+    });
+    assert.equal(progRes.status, 200);
+    const progStatus = await (await fetch(`${baseUrl}/api/status?channel=rest-room`)).json();
+    assert.equal(progStatus.activeTask.progress.currentStep, "Running unit checks");
+    assert.equal(progStatus.activeTask.progress.percent, 50);
+    assert.equal(progStatus.activeTask.progress.etaSeconds, 15);
+
+    // 5. Verify Bearer token auth when authToken is configured
+    const { app: authedApp } = createBridgeApp({ authToken: "secret-bridge-token", persistPath: null });
+    const authedServer = await new Promise((resolve) => {
+      const srv = authedApp.listen(0, "127.0.0.1", () => resolve(srv));
+    });
+    try {
+      const authedPort = authedServer.address().port;
+      const unauthRes = await fetch(`http://127.0.0.1:${authedPort}/api/status`);
+      assert.equal(unauthRes.status, 401);
+
+      const okRes = await fetch(`http://127.0.0.1:${authedPort}/api/status`, {
+        headers: { Authorization: "Bearer secret-bridge-token" },
+      });
+      assert.equal(okRes.status, 200);
+    } finally {
+      await new Promise((resolve) => authedServer.close(resolve));
+    }
+
+    // 6. Verify auto-dispatch triggers ConversationService when no listener is active
+    let dispatchedPrompt = null;
+    const mockLsApp = express();
+    mockLsApp.use(express.json());
+    mockLsApp.post("/product.v1.ConversationService/CreateConversation", (req, res) => {
+      dispatchedPrompt = req.body.prompt?.[0]?.text || "";
+      res.json({ conversation: { id: "conv-auto-123" } });
+    });
+    const mockLsServer = await new Promise((resolve) => {
+      const srv = mockLsApp.listen(0, "127.0.0.1", () => resolve(srv));
+    });
+    try {
+      const mockLsPort = mockLsServer.address().port;
+      const dispatcher = createAutoDispatcher({
+        lsAddress: `127.0.0.1:${mockLsPort}`,
+        csrfToken: "mock-csrf",
+        projectId: "proj-1",
+      });
+      const { app: autoApp } = createBridgeApp({ dispatcher, persistPath: null });
+      const autoServer = await new Promise((resolve) => {
+        const srv = autoApp.listen(0, "127.0.0.1", () => resolve(srv));
+      });
+      try {
+        const autoPort = autoServer.address().port;
+        const autoRes = await fetch(`http://127.0.0.1:${autoPort}/api/instruct`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ instruction: "Run automated check" }),
+        });
+        assert.equal(autoRes.status, 201);
+        const autoData = await autoRes.json();
+        assert.equal(autoData.autoDispatch.dispatched, true);
+        assert.equal(autoData.autoDispatch.conversationId, "conv-auto-123");
+        assert.match(dispatchedPrompt, /Run automated check/);
+
+        // 7. Verify POST /api/new_chat works with keepListening=true
+        const newChatRes = await fetch(`http://127.0.0.1:${autoPort}/api/new_chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            instruction: "Start fresh feature chat",
+            title: "Feature X",
+            channel: "feature-x",
+            keepListening: true,
+          }),
+        });
+        assert.equal(newChatRes.status, 201);
+        const newChatData = await newChatRes.json();
+        assert.equal(newChatData.dispatched, true);
+        assert.equal(newChatData.conversationId, "conv-auto-123");
+        assert.match(dispatchedPrompt, /Start fresh feature chat/);
+        assert.match(dispatchedPrompt, /wait-once\.mjs feature-x/);
+
+        // 8. Verify list_chats and read_chat work for current conversation
+        const chatsRes = await fetch(`${baseUrl}/api/chats`);
+        assert.equal(chatsRes.status, 200);
+        const chatsData = await chatsRes.json();
+        assert.ok(Array.isArray(chatsData.conversations));
+
+        if (process.env.ANTIGRAVITY_CONVERSATION_ID) {
+          const readRes = await fetch(`${baseUrl}/api/chats/current?limit=5`);
+          assert.equal(readRes.status, 200);
+          const readData = await readRes.json();
+          assert.equal(readData.conversationId, process.env.ANTIGRAVITY_CONVERSATION_ID);
+          assert.ok(readData.messages.length >= 1);
+        }
+
+        // 9. Verify /mcp reverse proxy forwards to LocalBridge target URL
+        const mockLbApp = express();
+        mockLbApp.use(express.json());
+        mockLbApp.post("/mcp", (req, res) => {
+          res.setHeader("x-localbridge", "ok");
+          res.json({ proxied: true, received: req.body });
+        });
+        const mockLbServer = await new Promise((resolve) => {
+          const srv = mockLbApp.listen(0, "127.0.0.1", () => resolve(srv));
+        });
+        try {
+          const lbPort = mockLbServer.address().port;
+          const { app: proxyApp } = createBridgeApp({
+            dispatcher: { enabled: false },
+            localBridgeUrl: `http://127.0.0.1:${lbPort}/mcp`,
+            persistPath: null,
+          });
+          const proxyServer = await new Promise((resolve) => {
+            const srv = proxyApp.listen(0, "127.0.0.1", () => resolve(srv));
+          });
+          try {
+            const proxyPort = proxyServer.address().port;
+            const proxyRes = await fetch(`http://127.0.0.1:${proxyPort}/mcp`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ hello: "localbridge" }),
+            });
+            assert.equal(proxyRes.status, 200);
+            assert.equal(proxyRes.headers.get("x-localbridge"), "ok");
+            const proxyData = await proxyRes.json();
+            assert.equal(proxyData.proxied, true);
+            assert.deepEqual(proxyData.received, { hello: "localbridge" });
+          } finally {
+            await new Promise((resolve) => proxyServer.close(resolve));
+          }
+        } finally {
+          await new Promise((resolve) => mockLbServer.close(resolve));
+        }
+
+        // 10. Verify agent aliases, rename, leader, global default prompt, and peer-to-peer messaging
+        const reg1 = await (await fetch(`${baseUrl}/api/agents/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ alias: "navneet-agy", role: "leader", isLeader: true }),
+        })).json();
+        assert.equal(reg1.agent.isLeader, true);
+
+        const reg2 = await (await fetch(`${baseUrl}/api/agents/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ alias: "friend-agy", role: "worker" }),
+        })).json();
+        assert.equal(reg2.agent.isLeader, false);
+
+        const renamed = await (await fetch(`${baseUrl}/api/agents/${reg2.agent.id}/alias`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ newAlias: "rohit-agy" }),
+        })).json();
+        assert.equal(renamed.agent.alias, "rohit-agy");
+
+        await fetch(`${baseUrl}/api/default-prompt`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: "Always run tests before replying." }),
+        });
+
+        const peerWait = museClient.callTool({
+          name: "wait_for_agent_messages",
+          arguments: { agent: "rohit-agy", timeoutSeconds: 5 },
+        });
+        await new Promise((r) => setTimeout(r, 50));
+
+        await antigravityClient.callTool({
+          name: "send_to_agent",
+          arguments: { from: "navneet-agy", to: "rohit-agy", message: "Review the PR" },
+        });
+
+        const peerMsg = JSON.parse((await peerWait).content[0].text);
+        assert.equal(peerMsg.timedOut, false);
+        assert.equal(peerMsg.instructions[0].sender, "navneet-agy");
+        assert.match(peerMsg.instructions[0].instruction, /Always run tests before replying\./);
+        assert.match(peerMsg.instructions[0].instruction, /Review the PR/);
+      } finally {
+        await new Promise((resolve) => autoServer.close(resolve));
+      }
+    } finally {
+      await new Promise((resolve) => mockLsServer.close(resolve));
+    }
+
+    console.log("ALL LUNGABRIDGE TESTS PASSED");
+  } finally {
+    await Promise.allSettled([agyTransport.close(), museTransport.close()]);
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+runTests().catch((err) => {
+  console.error("Test failed:", err);
+  process.exit(1);
+});

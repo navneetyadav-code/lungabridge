@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: lungabridge
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: LUNGABRIDGE_TOKEN
+        generateValue: true
+      - key: LUNGABRIDGE_AUTO_DISPATCH
+        value: "false"

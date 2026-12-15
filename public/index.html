@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LUNGABRIDGE — Multi-Agent MCP Control Center</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --border: #232d42;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #6ee7b7;
+      --muse: #a78bfa;
+      --agy: #38bdf8;
+      --gold: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .container { max-width: 1020px; margin: 0 auto; display: grid; gap: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+    }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 20px; letter-spacing: 0.04em; }
+    h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; }
+    .badge {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 780px) { .two-col { grid-template-columns: 1fr; } }
+    .stat { background: rgba(255,255,255,0.02); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); }
+    .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .stat-value { font-size: 20px; font-weight: 600; margin-top: 4px; }
+    textarea, input, select {
+      width: 100%;
+      background: #080b11;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font: inherit;
+      font-size: 13px;
+    }
+    button {
+      background: var(--muse);
+      color: #090b10;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.small { padding: 5px 10px; font-size: 12px; }
+    button:hover { opacity: 0.9; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .agent-list { display: grid; gap: 8px; margin-bottom: 12px; }
+    .agent-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.02);
+      flex-wrap: wrap;
+    }
+    .agent-item.leader { border-color: rgba(251, 191, 36, 0.5); }
+    .leader-tag {
+      font-size: 11px;
+      color: var(--gold);
+      border: 1px solid rgba(251, 191, 36, 0.4);
+      padding: 2px 7px;
+      border-radius: 999px;
+      margin-left: 6px;
+    }
+    .events { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+    .event {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.02);
+      font-size: 13px;
+    }
+    .event.instruction { border-left: 3px solid var(--muse); }
+    .event.reply { border-left: 3px solid var(--agy); }
+    .event.progress { border-left: 3px solid var(--accent); }
+    .meta { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <header>
+        <div>
+          <h1>LUNGABRIDGE — Multi-Agent Hub</h1>
+          <p class="hint">
+            LUNGABRIDGE MCP: <code>/mcp2</code> &nbsp;|&nbsp; LocalBridge Proxy: <code>/mcp</code> &nbsp;|&nbsp; REST: <code>/api/send</code>
+          </p>
+        </div>
+        <span class="badge" id="listenerBadge">Checking status…</span>
+      </header>
+      <div class="row" style="margin-top: 12px;">
+        <input id="token" type="password" placeholder="Bearer Token (LUNGABRIDGE_TOKEN)" />
+        <input id="channel" value="default" placeholder="Channel (default)" style="max-width: 180px;" />
+      </div>
+    </div>
+
+    <div class="card grid">
+      <div class="stat"><div class="stat-label">Connected Agents</div><div class="stat-value" id="agentCount">0</div></div>
+      <div class="stat"><div class="stat-label">Active Listeners</div><div class="stat-value" id="listeners">0</div></div>
+      <div class="stat"><div class="stat-label">Total Instructions</div><div class="stat-value" id="totalInst">0</div></div>
+      <div class="stat"><div class="stat-label">Total Replies</div><div class="stat-value" id="totalReplies">0</div></div>
+    </div>
+
+    <div class="card">
+      <h2>
+        <span>Global Default Prompt (Sent with Every Instruction)</span>
+        <span class="hint" id="promptSavedHint"></span>
+      </h2>
+      <div style="display: grid; gap: 10px;">
+        <textarea id="defaultPrompt" rows="3" placeholder="e.g. Always reply concisely, verify tests before committing, and never leak secrets."></textarea>
+        <div class="row">
+          <button id="savePromptBtn">Save Default Prompt</button>
+          <button id="clearPromptBtn" class="secondary">Clear</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h2>Connected Agents & Aliases</h2>
+        <div class="agent-list" id="agentList"></div>
+        <div class="row">
+          <input id="newAlias" placeholder="Alias (e.g. antigravity-1, chatgpt, rohit)" />
+          <select id="newRole" style="max-width: 120px;">
+            <option value="worker">Worker</option>
+            <option value="leader">Leader</option>
+          </select>
+          <button id="addAgentBtn" class="secondary">Add</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Send Message (Leader / Peer-to-Peer)</h2>
+        <div style="display: grid; gap: 10px;">
+          <div class="row">
+            <select id="fromAgent"></select>
+            <span style="color: var(--muted);">→</span>
+            <select id="toAgent"></select>
+          </div>
+          <textarea id="instruction" rows="4" placeholder="Write an instruction (Global Default Prompt is automatically attached)…"></textarea>
+          <div class="row">
+            <button id="sendBtn">Send Message</button>
+            <span class="hint" id="sendStatus"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Live Bridge Events</h2>
+      <div class="events" id="events"></div>
+    </div>
+  </div>
+
+  <script>
+    const el = (id) => document.getElementById(id);
+    el("token").value = localStorage.getItem("lungabridge_token") || "";
+    el("token").addEventListener("input", () => {
+      localStorage.setItem("lungabridge_token", el("token").value.trim());
+      refresh();
+    });
+
+    function authHeaders(extra = {}) {
+      const token = el("token").value.trim();
+      return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function syncAgentDropdowns(agents) {
+      const fromSel = el("fromAgent");
+      const toSel = el("toAgent");
+      const prevFrom = fromSel.value;
+      const prevTo = toSel.value;
+
+      const aliases = agents.map((a) => a.alias);
+      const leader = agents.find((a) => a.isLeader)?.alias || aliases[0] || "leader";
+
+      fromSel.innerHTML = "";
+      for (const name of Array.from(new Set([leader, "leader", "muse", ...aliases]))) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        fromSel.appendChild(opt);
+      }
+      if (prevFrom) fromSel.value = prevFrom;
+
+      toSel.innerHTML = "";
+      for (const name of ["default", "all", ...aliases]) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name === "all" ? "all (Broadcast)" : name;
+        toSel.appendChild(opt);
+      }
+      if (prevTo) toSel.value = prevTo;
+    }
+
+    function renderAgents(agents) {
+      const listEl = el("agentList");
+      listEl.innerHTML = "";
+      if (!agents || agents.length === 0) {
+        listEl.innerHTML = '<div class="hint">No agents registered yet. Add one below or connect an MCP client.</div>';
+        return;
+      }
+
+      for (const agent of agents) {
+        const div = document.createElement("div");
+        div.className = `agent-item ${agent.isLeader ? "leader" : ""}`;
+        div.innerHTML = `
+          <div>
+            <strong>${escapeHtml(agent.alias)}</strong>
+            ${agent.isLeader ? '<span class="leader-tag">Leader</span>' : ""}
+            <div class="hint">${escapeHtml(agent.role)} • ${escapeHtml(agent.status)}</div>
+          </div>
+          <div class="row">
+            <button class="secondary small" data-rename="${escapeHtml(agent.id)}" data-alias="${escapeHtml(agent.alias)}">Rename</button>
+            ${agent.isLeader ? "" : `<button class="secondary small" data-leader="${escapeHtml(agent.id)}">Make Leader</button>`}
+          </div>
+        `;
+        listEl.appendChild(div);
+      }
+
+      listEl.querySelectorAll("[data-rename]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const current = btn.getAttribute("data-alias");
+          const next = window.prompt(`Rename alias "${current}" to:`, current);
+          if (!next || next.trim() === current) return;
+          const res = await fetch(`/api/agents/${encodeURIComponent(btn.getAttribute("data-rename"))}/alias`, {
+            method: "PATCH",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ newAlias: next.trim() }),
+          });
+          if (!res.ok) alert("Could not rename alias");
+          refresh();
+        });
+      });
+
+      listEl.querySelectorAll("[data-leader]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await fetch(`/api/agents/${encodeURIComponent(btn.getAttribute("data-leader"))}/leader`, {
+            method: "POST",
+            headers: authHeaders(),
+          });
+          refresh();
+        });
+      });
+    }
+
+    let promptLoaded = false;
+    async function refresh() {
+      const channel = el("channel").value || "default";
+      const res = await fetch(`/api/status?channel=${encodeURIComponent(channel)}`, {
+        headers: authHeaders(),
+      });
+      if (res.status === 401) {
+        el("listenerBadge").textContent = "Enter Bearer Token";
+        return;
+      }
+      const data = await res.json();
+      const agents = data.agents || [];
+      el("agentCount").textContent = agents.length;
+      el("listeners").textContent = data.activeAntigravityListeners;
+      el("totalInst").textContent = data.totalInstructions;
+      el("totalReplies").textContent = data.totalReplies;
+      el("listenerBadge").textContent =
+        data.activeAntigravityListeners > 0 ? "Listening" : "Online";
+
+      if (!promptLoaded) {
+        el("defaultPrompt").value = data.defaultPrompt || "";
+        promptLoaded = true;
+      }
+
+      renderAgents(agents);
+      syncAgentDropdowns(agents);
+
+      const eventsEl = el("events");
+      eventsEl.innerHTML = "";
+      for (const ev of [...(data.recentEvents || [])].reverse()) {
+        const div = document.createElement("div");
+        div.className = `event ${ev.type}`;
+        div.innerHTML = `
+          <div class="meta">${escapeHtml(ev.type).toUpperCase()} • ${new Date(ev.timestamp).toLocaleTimeString()}</div>
+          <div>${escapeHtml(ev.preview || "")}</div>
+        `;
+        eventsEl.appendChild(div);
+      }
+    }
+
+    el("savePromptBtn").addEventListener("click", async () => {
+      const res = await fetch("/api/default-prompt", {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ prompt: el("defaultPrompt").value }),
+      });
+      el("promptSavedHint").textContent = res.ok ? "Saved!" : "Failed";
+      setTimeout(() => (el("promptSavedHint").textContent = ""), 2500);
+    });
+
+    el("clearPromptBtn").addEventListener("click", async () => {
+      el("defaultPrompt").value = "";
+      await fetch("/api/default-prompt", {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ prompt: "" }),
+      });
+      el("promptSavedHint").textContent = "Cleared";
+      setTimeout(() => (el("promptSavedHint").textContent = ""), 2500);
+    });
+
+    el("addAgentBtn").addEventListener("click", async () => {
+      const alias = el("newAlias").value.trim();
+      const role = el("newRole").value;
+      await fetch("/api/agents/register", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ alias, role, isLeader: role === "leader" }),
+      });
+      el("newAlias").value = "";
+      refresh();
+    });
+
+    el("sendBtn").addEventListener("click", async () => {
+      const message = el("instruction").value.trim();
+      if (!message) return;
+      const from = el("fromAgent").value || "leader";
+      const to = el("toAgent").value || "default";
+      const res = await fetch("/api/send", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ from, to, message }),
+      });
+      if (res.ok) {
+        el("instruction").value = "";
+        el("sendStatus").textContent = `Sent to ${to}`;
+        setTimeout(() => (el("sendStatus").textContent = ""), 2500);
+        refresh();
+      }
+    });
+
+    refresh();
+    setInterval(refresh, 2500);
+  </script>
+</body>
+</html>
