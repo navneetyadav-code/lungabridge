@@ -679,15 +679,16 @@
 
       if (type === "remote") {
         return [
-          `Connect yourself to the LUNGABRIDGE Multi-Agent Hub:`,
+          `STEP 1 (Add Connector in ChatGPT / Claude Settings first — a prompt alone cannot connect a new MCP server):`,
+          `- ChatGPT: Settings -> Connectors / Apps -> Create -> MCP Server`,
+          `- URL: ${origin}/mcp2?alias=${encodeURIComponent(alias)}`,
+          `- Auth: Bearer Token -> ${token} (or if "No Auth", append &token=${encodeURIComponent(token)} to the URL)`,
           ``,
-          `- MCP Endpoint (Streamable HTTP): ${mcpUrl}`,
-          `- Auth Header (if your client uses headers instead of query token): Authorization: Bearer ${token}`,
-          ``,
-          `After connecting:`,
+          `STEP 2 (Enable the LUNGABRIDGE connector in a new chat, then paste this prompt):`,
+          `Using your connected LUNGABRIDGE MCP tools:`,
           `1. Call register_agent(alias="${alias}", clientName="${alias}") so you appear in the hub.`,
           `2. Call list_agents() to see connected agents and who the Leader is.`,
-          `3. Call get_goal() and search_memory() to sync with the team's shared goal & memory.`,
+          `3. Call get_goal() and search_memory(limit=10) to sync with the team's shared goal & memory.`,
           `4. Use send_to_agent(from="${alias}", to="<target_alias>", message="...", waitForReply=true) to collaborate, and get_status(channel="<target_alias>") to check live progress.`,
         ].join("\n");
       }
