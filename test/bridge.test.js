@@ -146,8 +146,12 @@ async function runTests() {
     assert.equal(progStatus.activeTask.progress.percent, 50);
     assert.equal(progStatus.activeTask.progress.etaSeconds, 15);
 
-    // 5. Verify Bearer token auth when authToken is configured
-    const { app: authedApp } = createBridgeApp({ authToken: "secret-bridge-token", persistPath: null });
+    // 5. Verify Bearer token auth AND PASS_KEY UI session cookie auth
+    const { app: authedApp } = createBridgeApp({
+      authToken: "secret-bridge-token",
+      passKey: "test-ui-passkey",
+      persistPath: null,
+    });
     const authedServer = await new Promise((resolve) => {
       const srv = authedApp.listen(0, "127.0.0.1", () => resolve(srv));
     });
@@ -160,6 +164,29 @@ async function runTests() {
         headers: { Authorization: "Bearer secret-bridge-token" },
       });
       assert.equal(okRes.status, 200);
+
+      const badLogin = await fetch(`http://127.0.0.1:${authedPort}/api/ui/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passKey: "wrong-passkey" }),
+      });
+      assert.equal(badLogin.status, 401);
+
+      const goodLogin = await fetch(`http://127.0.0.1:${authedPort}/api/ui/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passKey: "test-ui-passkey" }),
+      });
+      assert.equal(goodLogin.status, 200);
+      const setCookie = goodLogin.headers.get("set-cookie");
+      assert.ok(setCookie && setCookie.includes("lungabridge_ui="));
+      assert.equal(setCookie.includes("Max-Age"), false); // session cookie expires on browser close
+
+      const cookiePair = setCookie.split(";")[0];
+      const sessionStatus = await fetch(`http://127.0.0.1:${authedPort}/api/status`, {
+        headers: { Cookie: cookiePair },
+      });
+      assert.equal(sessionStatus.status, 200);
     } finally {
       await new Promise((resolve) => authedServer.close(resolve));
     }

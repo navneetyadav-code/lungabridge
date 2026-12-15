@@ -1,6 +1,6 @@
 import express from "express";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -15,6 +15,7 @@ const DEFAULT_PERSIST_PATH = path.resolve(__dirname, "..", "data", "bridge-state
 
 export function createBridgeApp({
   authToken = process.env.LUNGABRIDGE_TOKEN || "",
+  passKey = process.env.PASS_KEY || "",
   dispatcher = null,
   chatReader = null,
   localBridgeUrl = process.env.LOCALBRIDGE_TARGET_URL || "http://127.0.0.1:3000/mcp",
@@ -23,6 +24,40 @@ export function createBridgeApp({
   const app = express();
   const store = new BridgeStore({ persistPath });
   const transports = new Map();
+  const uiSessionSecret = authToken || passKey || randomUUID();
+
+  function safeEqualStr(a, b) {
+    const bufA = Buffer.from(String(a || ""), "utf8");
+    const bufB = Buffer.from(String(b || ""), "utf8");
+    if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+    return timingSafeEqual(bufA, bufB);
+  }
+
+  function signUiSession(nonce) {
+    const sig = createHmac("sha256", uiSessionSecret).update(nonce).digest("base64url");
+    return `${nonce}.${sig}`;
+  }
+
+  function parseCookies(cookieHeader = "") {
+    const out = {};
+    for (const part of String(cookieHeader).split(";")) {
+      const idx = part.indexOf("=");
+      if (idx === -1) continue;
+      out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    }
+    return out;
+  }
+
+  function hasValidUiSession(req) {
+    if (!passKey && !authToken) return true;
+    const cookies = parseCookies(req.headers.cookie || "");
+    const raw = cookies.lungabridge_ui || "";
+    const dot = raw.indexOf(".");
+    if (dot === -1) return false;
+    const nonce = raw.slice(0, dot);
+    if (!nonce) return false;
+    return safeEqualStr(raw, signUiSession(nonce));
+  }
   const resolvedDispatcher =
     dispatcher ||
     createAutoDispatcher({
@@ -49,22 +84,65 @@ export function createBridgeApp({
     next();
   });
 
-  // Optional Bearer token authentication for remote/public deployments
-  const requireAuth = (req, res, next) => {
+  // Optional Bearer token authentication for MCP / API, plus UI session cookie for Web UI
+  const requireMcpAuth = (req, res, next) => {
     if (!authToken) return next();
     const header = req.headers.authorization || "";
     const queryToken = typeof req.query.token === "string" ? req.query.token : "";
     const provided = header.startsWith("Bearer ") ? header.slice(7).trim() : queryToken;
-    if (provided !== authToken) {
+    if (!safeEqualStr(provided, authToken)) {
       res.status(401).json({ error: "Unauthorized: invalid or missing Bearer token" });
       return;
     }
     next();
   };
 
+  const requireApiAuth = (req, res, next) => {
+    if (!authToken && !passKey) return next();
+    if (hasValidUiSession(req)) return next();
+    if (authToken) {
+      const header = req.headers.authorization || "";
+      const queryToken = typeof req.query.token === "string" ? req.query.token : "";
+      const provided = header.startsWith("Bearer ") ? header.slice(7).trim() : queryToken;
+      if (safeEqualStr(provided, authToken)) return next();
+    }
+    res.status(401).json({ error: "Unauthorized: login with PASS_KEY or provide Bearer token" });
+  };
+
   app.use(express.static(PUBLIC_DIR));
-  app.use("/mcp2", requireAuth);
-  app.use("/api", requireAuth);
+
+  // UI PassKey login/session endpoints (browser session cookie — cleared on browser close)
+  app.get("/api/ui/session", (req, res) => {
+    const authRequired = Boolean(passKey || authToken);
+    res.json({
+      authenticated: !authRequired || hasValidUiSession(req),
+      authRequired,
+      passKeyConfigured: Boolean(passKey),
+    });
+  });
+
+  app.post("/api/ui/login", (req, res) => {
+    const provided = String(req.body?.passKey || "");
+    const expected = passKey || authToken;
+    if (!expected || safeEqualStr(provided, expected)) {
+      const tokenVal = signUiSession(randomUUID());
+      res.setHeader(
+        "Set-Cookie",
+        `lungabridge_ui=${encodeURIComponent(tokenVal)}; Path=/; HttpOnly; SameSite=Lax`
+      );
+      res.json({ ok: true });
+      return;
+    }
+    res.status(401).json({ ok: false, error: "Invalid PASS_KEY" });
+  });
+
+  app.post("/api/ui/logout", (_req, res) => {
+    res.setHeader("Set-Cookie", "lungabridge_ui=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+    res.json({ ok: true });
+  });
+
+  app.use("/mcp2", requireMcpAuth);
+  app.use("/api", requireApiAuth);
 
   // --- Reverse Proxy for LocalBridge (/mcp -> LOCALBRIDGE_TARGET_URL) ---
   app.all(["/mcp", "/mcp/*splat"], async (req, res) => {

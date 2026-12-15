@@ -6,12 +6,12 @@
   <title>LUNGABRIDGE — Multi-Agent MCP Control Center</title>
   <style>
     :root {
-      --bg: #0b0f17;
-      --panel: #121826;
-      --border: #232d42;
+      --bg: #090d16;
+      --panel: #111827;
+      --border: #222d44;
       --text: #e6edf7;
       --muted: #8b9bb4;
-      --accent: #6ee7b7;
+      --accent: #34d399;
       --muse: #a78bfa;
       --agy: #38bdf8;
       --gold: #fbbf24;
@@ -20,11 +20,32 @@
     body {
       margin: 0;
       font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: var(--bg);
+      background: radial-gradient(circle at top, #131c31 0%, var(--bg) 60%);
       color: var(--text);
+      min-height: 100vh;
       padding: 24px;
     }
-    .container { max-width: 1020px; margin: 0 auto; display: grid; gap: 16px; }
+    .hidden { display: none !important; }
+    .lock-wrap {
+      min-height: calc(100vh - 48px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .lock-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      display: grid;
+      gap: 14px;
+      text-align: center;
+    }
+    .lock-logo { font-size: 40px; }
+    .container { max-width: 1060px; margin: 0 auto; display: grid; gap: 16px; }
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -33,7 +54,7 @@
     }
     header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
     h1 { margin: 0; font-size: 20px; letter-spacing: 0.04em; }
-    h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; }
+    h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .badge {
       font-size: 12px;
       padding: 4px 10px;
@@ -46,23 +67,23 @@
     @media (max-width: 780px) { .two-col { grid-template-columns: 1fr; } }
     .stat { background: rgba(255,255,255,0.02); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); }
     .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
-    .stat-value { font-size: 20px; font-weight: 600; margin-top: 4px; }
+    .stat-value { font-size: 22px; font-weight: 700; margin-top: 4px; }
     textarea, input, select {
       width: 100%;
-      background: #080b11;
+      background: #070a10;
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 9px 12px;
+      padding: 10px 12px;
       font: inherit;
       font-size: 13px;
     }
     button {
-      background: var(--muse);
+      background: linear-gradient(135deg, var(--muse), #818cf8);
       color: #090b10;
       border: none;
       border-radius: 8px;
-      padding: 8px 14px;
+      padding: 9px 14px;
       font-weight: 600;
       font-size: 13px;
       cursor: pointer;
@@ -75,28 +96,51 @@
     button.small { padding: 5px 10px; font-size: 12px; }
     button:hover { opacity: 0.9; }
     .row { display: flex; gap: 8px; align-items: center; }
-    .agent-list { display: grid; gap: 8px; margin-bottom: 12px; }
+    .agent-list { display: grid; gap: 10px; margin-bottom: 12px; }
     .agent-item {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       padding: 10px 12px;
-      border-radius: 8px;
+      border-radius: 10px;
       border: 1px solid var(--border);
       background: rgba(255,255,255,0.02);
       flex-wrap: wrap;
     }
-    .agent-item.leader { border-color: rgba(251, 191, 36, 0.5); }
+    .agent-item.leader { border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.04); }
+    .agent-left { display: flex; align-items: center; gap: 12px; }
+    .agent-avatar {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      position: relative;
+      overflow: hidden;
+    }
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-right: 5px;
+      background: #64748b;
+    }
+    .status-dot.connected { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
     .leader-tag {
       font-size: 11px;
       color: var(--gold);
-      border: 1px solid rgba(251, 191, 36, 0.4);
+      border: 1px solid rgba(251, 191, 36, 0.45);
       padding: 2px 7px;
       border-radius: 999px;
       margin-left: 6px;
     }
-    .events { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+    .events { display: grid; gap: 8px; max-height: 300px; overflow-y: auto; }
     .event {
       padding: 10px 12px;
       border-radius: 8px;
@@ -109,24 +153,38 @@
     .event.progress { border-left: 3px solid var(--accent); }
     .meta { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
     .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+    .err { color: #f87171; font-size: 13px; min-height: 18px; }
   </style>
 </head>
 <body>
-  <div class="container">
+  <!-- Lock Screen (asks PASS_KEY once per browser session) -->
+  <div id="lockScreen" class="lock-wrap">
+    <form id="loginForm" class="lock-card">
+      <div class="lock-logo">🔐</div>
+      <h1 style="font-size: 22px;">LUNGABRIDGE</h1>
+      <p class="hint">Enter your PASS_KEY to unlock the Multi-Agent Hub</p>
+      <input id="passKeyInput" type="password" placeholder="Enter PASS_KEY…" autocomplete="current-password" required />
+      <button type="submit">Unlock Hub</button>
+      <div id="loginError" class="err"></div>
+    </form>
+  </div>
+
+  <!-- Main Dashboard -->
+  <div id="appScreen" class="container hidden">
     <div class="card">
       <header>
         <div>
           <h1>LUNGABRIDGE — Multi-Agent Hub</h1>
           <p class="hint">
-            LUNGABRIDGE MCP: <code>/mcp2</code> &nbsp;|&nbsp; LocalBridge Proxy: <code>/mcp</code> &nbsp;|&nbsp; REST: <code>/api/send</code>
+            MCP: <code>/mcp2</code> &nbsp;|&nbsp; LocalBridge Proxy: <code>/mcp</code> &nbsp;|&nbsp; REST: <code>/api/send</code>
           </p>
         </div>
-        <span class="badge" id="listenerBadge">Checking status…</span>
+        <div class="row">
+          <input id="channel" value="default" placeholder="Channel" style="max-width: 140px;" />
+          <span class="badge" id="listenerBadge">Online</span>
+          <button id="logoutBtn" class="secondary small">Lock</button>
+        </div>
       </header>
-      <div class="row" style="margin-top: 12px;">
-        <input id="token" type="password" placeholder="Bearer Token (LUNGABRIDGE_TOKEN)" />
-        <input id="channel" value="default" placeholder="Channel (default)" style="max-width: 180px;" />
-      </div>
     </div>
 
     <div class="card grid">
@@ -139,11 +197,11 @@
     <div class="two-col">
       <div class="card">
         <h2>
-          <span>Shared Goal (Kept Across 100h+ Runs)</span>
+          <span>Shared Goal (100h+ Persistent)</span>
           <span class="hint" id="goalSavedHint"></span>
         </h2>
         <div style="display: grid; gap: 10px;">
-          <textarea id="sharedGoal" rows="3" placeholder="e.g. Build & verify WhatsGateway opt-out + image understanding features."></textarea>
+          <textarea id="sharedGoal" rows="3" placeholder="e.g. Build & verify WhatsGateway features end-to-end."></textarea>
           <div class="row">
             <button id="saveGoalBtn">Save Goal</button>
           </div>
@@ -152,11 +210,11 @@
 
       <div class="card">
         <h2>
-          <span>Global Default Prompt (Sent with Every Instruction)</span>
+          <span>Global Default Prompt (Auto-Attached)</span>
           <span class="hint" id="promptSavedHint"></span>
         </h2>
         <div style="display: grid; gap: 10px;">
-          <textarea id="defaultPrompt" rows="3" placeholder="e.g. Always reply concisely, verify tests before committing, and never leak secrets."></textarea>
+          <textarea id="defaultPrompt" rows="3" placeholder="e.g. Always reply concisely and run tests before committing."></textarea>
           <div class="row">
             <button id="savePromptBtn">Save Default Prompt</button>
             <button id="clearPromptBtn" class="secondary">Clear</button>
@@ -165,23 +223,16 @@
       </div>
     </div>
 
-    <div class="card">
-      <h2>Shared Memory (Bounded, Keyed Facts)</h2>
-      <div class="events" id="memoryList" style="max-height: 200px; margin-bottom: 10px;"></div>
-      <div class="row" style="flex-wrap: wrap;">
-        <input id="memKey" placeholder="Key (e.g. deploy_url)" style="max-width: 180px;" />
-        <input id="memVal" placeholder="Fact / note value…" />
-        <button id="saveMemBtn" class="secondary">Save Memory</button>
-      </div>
-    </div>
-
     <div class="two-col">
       <div class="card">
-        <h2>Connected Agents & Aliases</h2>
+        <h2>
+          <span>Live Agents & Aliases</span>
+          <span class="badge" id="agentNamesSummary">0 agents</span>
+        </h2>
         <div class="agent-list" id="agentList"></div>
         <div class="row">
           <input id="newAlias" placeholder="Alias (e.g. antigravity-1, chatgpt, rohit)" />
-          <select id="newRole" style="max-width: 120px;">
+          <select id="newRole" style="max-width: 115px;">
             <option value="worker">Worker</option>
             <option value="leader">Leader</option>
           </select>
@@ -197,12 +248,22 @@
             <span style="color: var(--muted);">→</span>
             <select id="toAgent"></select>
           </div>
-          <textarea id="instruction" rows="4" placeholder="Write an instruction (Global Default Prompt is automatically attached)…"></textarea>
+          <textarea id="instruction" rows="4" placeholder="Write an instruction (Goal + Default Prompt attached automatically)…"></textarea>
           <div class="row">
             <button id="sendBtn">Send Message</button>
             <span class="hint" id="sendStatus"></span>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Shared Memory (Bounded, Keyed Facts)</h2>
+      <div class="events" id="memoryList" style="max-height: 190px; margin-bottom: 10px;"></div>
+      <div class="row" style="flex-wrap: wrap;">
+        <input id="memKey" placeholder="Key (e.g. deploy_url)" style="max-width: 180px;" />
+        <input id="memVal" placeholder="Fact / note value…" />
+        <button id="saveMemBtn" class="secondary">Save Memory</button>
       </div>
     </div>
 
@@ -214,20 +275,96 @@
 
   <script>
     const el = (id) => document.getElementById(id);
-    el("token").value = localStorage.getItem("lungabridge_token") || "";
-    el("token").addEventListener("input", () => {
-      localStorage.setItem("lungabridge_token", el("token").value.trim());
-      refresh();
-    });
-
-    function authHeaders(extra = {}) {
-      const token = el("token").value.trim();
-      return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
-    }
+    let pollTimer = null;
+    let promptLoaded = false;
+    let goalLoaded = false;
 
     function escapeHtml(s) {
       return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
+
+    // Deterministic stylish emoji + gradient avatar generated per agent alias/role
+    const AVATAR_PALETTES = [
+      ["#6366f1", "#a855f7"],
+      ["#0ea5e9", "#22d3ee"],
+      ["#10b981", "#34d399"],
+      ["#f59e0b", "#f97316"],
+      ["#ec4899", "#f43f5e"],
+      ["#8b5cf6", "#3b82f6"],
+    ];
+
+    function pickAgentVisual(agent) {
+      const text = `${agent.alias} ${agent.clientName || ""} ${agent.role || ""}`.toLowerCase();
+      let emoji = "🤖";
+      if (agent.isLeader) emoji = "👑";
+      else if (text.includes("anti") || text.includes("agy")) emoji = "🚀";
+      else if (text.includes("muse") || text.includes("kuchu")) emoji = "✨";
+      else if (text.includes("gpt") || text.includes("openai")) emoji = "🧠";
+      else if (text.includes("claude")) emoji = "🦊";
+      else if (text.includes("cli")) emoji = "💻";
+      else if (text.includes("friend") || text.includes("rohit")) emoji = "🤝";
+
+      let hash = 0;
+      for (let i = 0; i < agent.alias.length; i++) {
+        hash = (hash * 31 + agent.alias.charCodeAt(i)) >>> 0;
+      }
+      const [c1, c2] = agent.isLeader
+        ? ["#f59e0b", "#fbbf24"]
+        : AVATAR_PALETTES[hash % AVATAR_PALETTES.length];
+      return { emoji, gradient: `linear-gradient(135deg, ${c1}, ${c2})` };
+    }
+
+    function showLock(msg = "") {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = null;
+      sessionStorage.removeItem("lungabridge_unlocked");
+      el("appScreen").classList.add("hidden");
+      el("lockScreen").classList.remove("hidden");
+      el("loginError").textContent = msg;
+      el("passKeyInput").focus();
+    }
+
+    function showApp() {
+      sessionStorage.setItem("lungabridge_unlocked", "1");
+      el("lockScreen").classList.add("hidden");
+      el("appScreen").classList.remove("hidden");
+      el("loginError").textContent = "";
+      refresh();
+      if (!pollTimer) {
+        pollTimer = setInterval(refresh, 2500);
+      }
+    }
+
+    async function checkSession() {
+      const res = await fetch("/api/ui/session");
+      const data = await res.json();
+      if (data.authenticated) {
+        showApp();
+      } else {
+        showLock();
+      }
+    }
+
+    el("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const passKey = el("passKeyInput").value;
+      const res = await fetch("/api/ui/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passKey }),
+      });
+      if (res.ok) {
+        el("passKeyInput").value = "";
+        showApp();
+      } else {
+        el("loginError").textContent = "Invalid PASS_KEY. Please try again.";
+      }
+    });
+
+    el("logoutBtn").addEventListener("click", async () => {
+      await fetch("/api/ui/logout", { method: "POST" });
+      showLock();
+    });
 
     function syncAgentDropdowns(agents) {
       const fromSel = el("fromAgent");
@@ -260,23 +397,38 @@
     function renderAgents(agents) {
       const listEl = el("agentList");
       listEl.innerHTML = "";
-      if (!agents || agents.length === 0) {
-        listEl.innerHTML = '<div class="hint">No agents registered yet. Add one below or connect an MCP client.</div>';
+      el("agentNamesSummary").textContent =
+        agents.length === 0
+          ? "0 agents"
+          : `${agents.length} online: ${agents.map((a) => `${pickAgentVisual(a).emoji} ${a.alias}`).join(", ")}`;
+
+      if (agents.length === 0) {
+        listEl.innerHTML = '<div class="hint">No agents connected yet. Add one below or connect via /mcp2.</div>';
         return;
       }
 
       for (const agent of agents) {
+        const vis = pickAgentVisual(agent);
         const div = document.createElement("div");
         div.className = `agent-item ${agent.isLeader ? "leader" : ""}`;
         const task = agent.activeTask;
         const taskText = task
           ? `Busy: ${task.progress?.currentStep || "Working"}${task.progress?.percent != null ? ` (${task.progress.percent}%)` : ""} • ${task.elapsedSeconds}s`
           : (agent.unreadInstructions > 0 ? `${agent.unreadInstructions} queued` : "Idle");
+
         div.innerHTML = `
-          <div>
-            <strong>${escapeHtml(agent.alias)}</strong>
-            ${agent.isLeader ? '<span class="leader-tag">Leader</span>' : ""}
-            <div class="hint">${escapeHtml(agent.role)} • ${escapeHtml(agent.status)} • ${escapeHtml(taskText)}</div>
+          <div class="agent-left">
+            <div class="agent-avatar" style="background: ${vis.gradient}">${vis.emoji}</div>
+            <div>
+              <div>
+                <strong>${escapeHtml(agent.alias)}</strong>
+                ${agent.isLeader ? '<span class="leader-tag">Leader</span>' : ""}
+              </div>
+              <div class="hint">
+                <span class="status-dot ${agent.status === "connected" ? "connected" : ""}"></span>
+                ${escapeHtml(agent.role)} • ${escapeHtml(agent.status)} • ${escapeHtml(taskText)}
+              </div>
+            </div>
           </div>
           <div class="row">
             <button class="secondary small" data-check="${escapeHtml(agent.alias)}">Status</button>
@@ -301,7 +453,7 @@
           if (!next || next.trim() === current) return;
           const res = await fetch(`/api/agents/${encodeURIComponent(btn.getAttribute("data-rename"))}/alias`, {
             method: "PATCH",
-            headers: authHeaders({ "Content-Type": "application/json" }),
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ newAlias: next.trim() }),
           });
           if (!res.ok) alert("Could not rename alias");
@@ -313,30 +465,28 @@
         btn.addEventListener("click", async () => {
           await fetch(`/api/agents/${encodeURIComponent(btn.getAttribute("data-leader"))}/leader`, {
             method: "POST",
-            headers: authHeaders(),
           });
           refresh();
         });
       });
     }
 
-    let promptLoaded = false;
-    let goalLoaded = false;
     async function refresh() {
       const channel = el("channel").value || "default";
       const [statusRes, agentsRes, memRes] = await Promise.all([
-        fetch(`/api/status?channel=${encodeURIComponent(channel)}`, { headers: authHeaders() }),
-        fetch("/api/agents", { headers: authHeaders() }),
-        fetch("/api/memory?limit=15", { headers: authHeaders() }),
+        fetch(`/api/status?channel=${encodeURIComponent(channel)}`),
+        fetch("/api/agents"),
+        fetch("/api/memory?limit=15"),
       ]);
       if (statusRes.status === 401 || agentsRes.status === 401) {
-        el("listenerBadge").textContent = "Enter Bearer Token";
+        showLock("Session expired. Please enter PASS_KEY.");
         return;
       }
       const data = await statusRes.json();
       const agentsData = await agentsRes.json();
       const memData = memRes.ok ? await memRes.json() : { entries: [] };
       const agents = agentsData.agents || data.agents || [];
+
       el("agentCount").textContent = agents.length;
       el("listeners").textContent = data.activeAntigravityListeners;
       el("memoryCount").textContent = data.memoryCount ?? (memData.totalEntries || 0);
@@ -352,6 +502,9 @@
         el("sharedGoal").value = data.sharedGoal?.goal || "";
         goalLoaded = true;
       }
+
+      renderAgents(agents);
+      syncAgentDropdowns(agents);
 
       const memEl = el("memoryList");
       memEl.innerHTML = "";
@@ -375,15 +528,11 @@
           btn.addEventListener("click", async () => {
             await fetch(`/api/memory/${encodeURIComponent(btn.getAttribute("data-del-mem"))}`, {
               method: "DELETE",
-              headers: authHeaders(),
             });
             refresh();
           });
         });
       }
-
-      renderAgents(agents);
-      syncAgentDropdowns(agents);
 
       const eventsEl = el("events");
       eventsEl.innerHTML = "";
@@ -401,31 +550,17 @@
     el("saveGoalBtn").addEventListener("click", async () => {
       const res = await fetch("/api/goal", {
         method: "PUT",
-        headers: authHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ goal: el("sharedGoal").value }),
       });
       el("goalSavedHint").textContent = res.ok ? "Saved!" : "Failed";
       setTimeout(() => (el("goalSavedHint").textContent = ""), 2500);
     });
 
-    el("saveMemBtn").addEventListener("click", async () => {
-      const key = el("memKey").value.trim();
-      const value = el("memVal").value.trim();
-      if (!key || !value) return;
-      await fetch("/api/memory", {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ key, value, author: el("fromAgent").value || "user" }),
-      });
-      el("memKey").value = "";
-      el("memVal").value = "";
-      refresh();
-    });
-
     el("savePromptBtn").addEventListener("click", async () => {
       const res = await fetch("/api/default-prompt", {
         method: "PUT",
-        headers: authHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: el("defaultPrompt").value }),
       });
       el("promptSavedHint").textContent = res.ok ? "Saved!" : "Failed";
@@ -436,7 +571,7 @@
       el("defaultPrompt").value = "";
       await fetch("/api/default-prompt", {
         method: "PUT",
-        headers: authHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: "" }),
       });
       el("promptSavedHint").textContent = "Cleared";
@@ -448,7 +583,7 @@
       const role = el("newRole").value;
       await fetch("/api/agents/register", {
         method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ alias, role, isLeader: role === "leader" }),
       });
       el("newAlias").value = "";
@@ -462,7 +597,7 @@
       const to = el("toAgent").value || "default";
       const res = await fetch("/api/send", {
         method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ from, to, message }),
       });
       if (res.ok) {
@@ -473,8 +608,21 @@
       }
     });
 
-    refresh();
-    setInterval(refresh, 2500);
+    el("saveMemBtn").addEventListener("click", async () => {
+      const key = el("memKey").value.trim();
+      const value = el("memVal").value.trim();
+      if (!key || !value) return;
+      await fetch("/api/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, value, author: el("fromAgent").value || "user" }),
+      });
+      el("memKey").value = "";
+      el("memVal").value = "";
+      refresh();
+    });
+
+    checkSession();
   </script>
 </body>
 </html>
