@@ -182,9 +182,32 @@
         <div class="row">
           <input id="channel" value="default" placeholder="Channel" style="max-width: 140px;" />
           <span class="badge" id="listenerBadge">Online</span>
+          <button id="toggleSetupBtn" class="secondary small">Setup</button>
           <button id="logoutBtn" class="secondary small">Lock</button>
         </div>
       </header>
+    </div>
+
+    <div id="setupSection" class="card hidden">
+      <h2>
+        <span>⚡ Setup — Universal AI Agent Auto-Onboarding Prompt</span>
+        <button id="closeSetupBtn" class="secondary small">Close</button>
+      </h2>
+      <p class="hint" style="margin-bottom: 12px;">
+        Copy this prompt and paste it into any AI agent (Antigravity, ChatGPT, Claude, Cursor, or CLI) to connect it automatically.
+      </p>
+      <div class="row" style="flex-wrap: wrap; margin-bottom: 10px;">
+        <input id="setupAlias" value="new-agent" placeholder="Agent Alias (e.g. rohit-agy, chatgpt)" style="max-width: 220px;" />
+        <select id="setupType" style="max-width: 220px;">
+          <option value="antigravity">Antigravity (IDE / App)</option>
+          <option value="remote">ChatGPT / Claude / Muse</option>
+          <option value="cli">CLI / Custom REST Agent</option>
+        </select>
+        <input id="setupToken" type="password" placeholder="Optional: paste LUNGABRIDGE_TOKEN" style="max-width: 260px;" />
+        <button id="copySetupBtn">Copy Setup Prompt</button>
+        <span class="hint" id="copySetupHint"></span>
+      </div>
+      <textarea id="setupPromptBox" rows="12" readonly style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;"></textarea>
     </div>
 
     <div class="card grid">
@@ -620,6 +643,87 @@
       el("memKey").value = "";
       el("memVal").value = "";
       refresh();
+    });
+
+    function buildSetupPrompt() {
+      const origin = window.location.origin;
+      const alias = (el("setupAlias").value || "new-agent").trim();
+      const type = el("setupType").value;
+      const token = (el("setupToken").value || "").trim() || "<YOUR_LUNGABRIDGE_TOKEN>";
+      const mcpUrl = `${origin}/mcp2?token=${encodeURIComponent(token)}&alias=${encodeURIComponent(alias)}`;
+
+      if (type === "antigravity") {
+        return [
+          `Connect yourself to the LUNGABRIDGE Multi-Agent Hub automatically:`,
+          ``,
+          `1. Add this Streamable HTTP MCP server to ~/.gemini/config/mcp_config.json (or Antigravity MCP Servers):`,
+          `{`,
+          `  "mcpServers": {`,
+          `    "lungabridge": {`,
+          `      "url": "${mcpUrl}"`,
+          `    }`,
+          `  }`,
+          `}`,
+          ``,
+          `2. Once connected, call these LUNGABRIDGE MCP tools:`,
+          `   - register_agent(alias="${alias}", clientName="antigravity")`,
+          `   - get_goal() and search_memory(limit=10) to load the team's current goal and shared memory`,
+          `   - wait_for_agent_messages(agent="${alias}", timeoutSeconds=300) to listen for tasks`,
+          ``,
+          `3. While working on any task:`,
+          `   - Call report_progress(currentStep, percent, etaSeconds, channel="${alias}")`,
+          `   - Save important findings with save_memory(key, value, summary, author="${alias}")`,
+          `   - Send your final answer with reply_to_muse(message, instructionId, channel="${alias}")`,
+        ].join("\n");
+      }
+
+      if (type === "remote") {
+        return [
+          `Connect yourself to the LUNGABRIDGE Multi-Agent Hub:`,
+          ``,
+          `- MCP Endpoint (Streamable HTTP): ${mcpUrl}`,
+          `- Auth Header (if your client uses headers instead of query token): Authorization: Bearer ${token}`,
+          ``,
+          `After connecting:`,
+          `1. Call register_agent(alias="${alias}", clientName="${alias}") so you appear in the hub.`,
+          `2. Call list_agents() to see connected agents and who the Leader is.`,
+          `3. Call get_goal() and search_memory() to sync with the team's shared goal & memory.`,
+          `4. Use send_to_agent(from="${alias}", to="<target_alias>", message="...", waitForReply=true) to collaborate, and get_status(channel="<target_alias>") to check live progress.`,
+        ].join("\n");
+      }
+
+      return [
+        `Connect this CLI / REST agent to LUNGABRIDGE (${origin}):`,
+        ``,
+        `Headers: Authorization: Bearer ${token}`,
+        ``,
+        `1. Register: POST ${origin}/api/agents/register  {"alias":"${alias}","role":"worker","clientName":"cli"}`,
+        `2. Read goal & memory: GET ${origin}/api/goal  and  GET ${origin}/api/memory?limit=10`,
+        `3. Wait for tasks: GET ${origin}/api/wait?channel=${encodeURIComponent(alias)}&timeoutSeconds=240`,
+        `4. Report progress: POST ${origin}/api/progress  {"instructionId":"<id>","channel":"${alias}","currentStep":"...","percent":50}`,
+        `5. Reply: POST ${origin}/api/reply  {"instructionId":"<id>","channel":"${alias}","status":"completed","message":"..."}`,
+      ].join("\n");
+    }
+
+    function updateSetupPrompt() {
+      el("setupPromptBox").value = buildSetupPrompt();
+    }
+
+    el("toggleSetupBtn").addEventListener("click", () => {
+      el("setupSection").classList.toggle("hidden");
+      updateSetupPrompt();
+    });
+    el("closeSetupBtn").addEventListener("click", () => {
+      el("setupSection").classList.add("hidden");
+    });
+    el("setupAlias").addEventListener("input", updateSetupPrompt);
+    el("setupType").addEventListener("change", updateSetupPrompt);
+    el("setupToken").addEventListener("input", updateSetupPrompt);
+    el("copySetupBtn").addEventListener("click", async () => {
+      updateSetupPrompt();
+      await navigator.clipboard.writeText(el("setupPromptBox").value);
+      el("copySetupHint").textContent = "Copied!";
+      setTimeout(() => (el("copySetupHint").textContent = ""), 2500);
     });
 
     checkSession();
