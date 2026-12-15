@@ -533,6 +533,49 @@ export function createBridgeApp({
     res.json({ sent: true, item: queued[0], ...replyResult });
   });
 
+  // --- Shared Goal & Bounded Shared Memory REST Endpoints ---
+
+  app.get("/api/goal", (_req, res) => {
+    res.json(store.getGoal());
+  });
+
+  app.put("/api/goal", (req, res) => {
+    const goal = typeof req.body?.goal === "string" ? req.body.goal : "";
+    const milestones = Array.isArray(req.body?.milestones) ? req.body.milestones : [];
+    const saved = store.setGoal({ goal, milestones });
+    res.json({ updated: true, sharedGoal: saved });
+  });
+
+  app.get("/api/memory", (req, res) => {
+    const query = typeof req.query.query === "string" ? req.query.query : "";
+    const tag = typeof req.query.tag === "string" ? req.query.tag : "";
+    const limit = Number(req.query.limit || 20);
+    res.json(store.searchMemory({ query, tag, limit }));
+  });
+
+  app.get("/api/memory/:key", (req, res) => {
+    const entry = store.getMemory(req.params.key);
+    if (!entry) {
+      res.status(404).json({ error: "Memory key not found" });
+      return;
+    }
+    res.json(entry);
+  });
+
+  app.post("/api/memory", (req, res) => {
+    try {
+      const entry = store.saveMemory(req.body ?? {});
+      res.status(201).json({ saved: true, entry });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.delete("/api/memory/:key", (req, res) => {
+    const deleted = store.deleteMemory(req.params.key);
+    res.json({ deleted, key: req.params.key });
+  });
+
   return { app, store, transports };
 }
 

@@ -132,21 +132,46 @@
     <div class="card grid">
       <div class="stat"><div class="stat-label">Connected Agents</div><div class="stat-value" id="agentCount">0</div></div>
       <div class="stat"><div class="stat-label">Active Listeners</div><div class="stat-value" id="listeners">0</div></div>
-      <div class="stat"><div class="stat-label">Total Instructions</div><div class="stat-value" id="totalInst">0</div></div>
+      <div class="stat"><div class="stat-label">Shared Memory</div><div class="stat-value" id="memoryCount">0</div></div>
       <div class="stat"><div class="stat-label">Total Replies</div><div class="stat-value" id="totalReplies">0</div></div>
     </div>
 
-    <div class="card">
-      <h2>
-        <span>Global Default Prompt (Sent with Every Instruction)</span>
-        <span class="hint" id="promptSavedHint"></span>
-      </h2>
-      <div style="display: grid; gap: 10px;">
-        <textarea id="defaultPrompt" rows="3" placeholder="e.g. Always reply concisely, verify tests before committing, and never leak secrets."></textarea>
-        <div class="row">
-          <button id="savePromptBtn">Save Default Prompt</button>
-          <button id="clearPromptBtn" class="secondary">Clear</button>
+    <div class="two-col">
+      <div class="card">
+        <h2>
+          <span>Shared Goal (Kept Across 100h+ Runs)</span>
+          <span class="hint" id="goalSavedHint"></span>
+        </h2>
+        <div style="display: grid; gap: 10px;">
+          <textarea id="sharedGoal" rows="3" placeholder="e.g. Build & verify WhatsGateway opt-out + image understanding features."></textarea>
+          <div class="row">
+            <button id="saveGoalBtn">Save Goal</button>
+          </div>
         </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Global Default Prompt (Sent with Every Instruction)</span>
+          <span class="hint" id="promptSavedHint"></span>
+        </h2>
+        <div style="display: grid; gap: 10px;">
+          <textarea id="defaultPrompt" rows="3" placeholder="e.g. Always reply concisely, verify tests before committing, and never leak secrets."></textarea>
+          <div class="row">
+            <button id="savePromptBtn">Save Default Prompt</button>
+            <button id="clearPromptBtn" class="secondary">Clear</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Shared Memory (Bounded, Keyed Facts)</h2>
+      <div class="events" id="memoryList" style="max-height: 200px; margin-bottom: 10px;"></div>
+      <div class="row" style="flex-wrap: wrap;">
+        <input id="memKey" placeholder="Key (e.g. deploy_url)" style="max-width: 180px;" />
+        <input id="memVal" placeholder="Fact / note value…" />
+        <button id="saveMemBtn" class="secondary">Save Memory</button>
       </div>
     </div>
 
@@ -296,11 +321,13 @@
     }
 
     let promptLoaded = false;
+    let goalLoaded = false;
     async function refresh() {
       const channel = el("channel").value || "default";
-      const [statusRes, agentsRes] = await Promise.all([
+      const [statusRes, agentsRes, memRes] = await Promise.all([
         fetch(`/api/status?channel=${encodeURIComponent(channel)}`, { headers: authHeaders() }),
         fetch("/api/agents", { headers: authHeaders() }),
+        fetch("/api/memory?limit=15", { headers: authHeaders() }),
       ]);
       if (statusRes.status === 401 || agentsRes.status === 401) {
         el("listenerBadge").textContent = "Enter Bearer Token";
@@ -308,10 +335,11 @@
       }
       const data = await statusRes.json();
       const agentsData = await agentsRes.json();
+      const memData = memRes.ok ? await memRes.json() : { entries: [] };
       const agents = agentsData.agents || data.agents || [];
       el("agentCount").textContent = agents.length;
       el("listeners").textContent = data.activeAntigravityListeners;
-      el("totalInst").textContent = data.totalInstructions;
+      el("memoryCount").textContent = data.memoryCount ?? (memData.totalEntries || 0);
       el("totalReplies").textContent = data.totalReplies;
       el("listenerBadge").textContent =
         data.activeAntigravityListeners > 0 ? "Listening" : "Online";
@@ -319,6 +347,39 @@
       if (!promptLoaded) {
         el("defaultPrompt").value = data.defaultPrompt || "";
         promptLoaded = true;
+      }
+      if (!goalLoaded) {
+        el("sharedGoal").value = data.sharedGoal?.goal || "";
+        goalLoaded = true;
+      }
+
+      const memEl = el("memoryList");
+      memEl.innerHTML = "";
+      if (!memData.entries || memData.entries.length === 0) {
+        memEl.innerHTML = '<div class="hint">No shared memory entries yet.</div>';
+      } else {
+        for (const m of memData.entries) {
+          const row = document.createElement("div");
+          row.className = "event";
+          row.style.display = "flex";
+          row.style.justifyContent = "space-between";
+          row.style.alignItems = "center";
+          row.style.gap = "8px";
+          row.innerHTML = `
+            <div><strong>${escapeHtml(m.key)}</strong>: ${escapeHtml(m.summary)} <span class="hint">(${escapeHtml(m.author)})</span></div>
+            <button class="secondary small" data-del-mem="${escapeHtml(m.key)}">Delete</button>
+          `;
+          memEl.appendChild(row);
+        }
+        memEl.querySelectorAll("[data-del-mem]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            await fetch(`/api/memory/${encodeURIComponent(btn.getAttribute("data-del-mem"))}`, {
+              method: "DELETE",
+              headers: authHeaders(),
+            });
+            refresh();
+          });
+        });
       }
 
       renderAgents(agents);
@@ -336,6 +397,30 @@
         eventsEl.appendChild(div);
       }
     }
+
+    el("saveGoalBtn").addEventListener("click", async () => {
+      const res = await fetch("/api/goal", {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ goal: el("sharedGoal").value }),
+      });
+      el("goalSavedHint").textContent = res.ok ? "Saved!" : "Failed";
+      setTimeout(() => (el("goalSavedHint").textContent = ""), 2500);
+    });
+
+    el("saveMemBtn").addEventListener("click", async () => {
+      const key = el("memKey").value.trim();
+      const value = el("memVal").value.trim();
+      if (!key || !value) return;
+      await fetch("/api/memory", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ key, value, author: el("fromAgent").value || "user" }),
+      });
+      el("memKey").value = "";
+      el("memVal").value = "";
+      refresh();
+    });
 
     el("savePromptBtn").addEventListener("click", async () => {
       const res = await fetch("/api/default-prompt", {

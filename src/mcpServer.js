@@ -650,5 +650,112 @@ export function createMcpServer(store, dispatcher = null, chatReader = null) {
     }
   );
 
+  // --- Shared Goal & Bounded Shared Memory (100h+ Scalable) ---
+
+  server.registerTool(
+    "set_goal",
+    {
+      title: "Set Shared Goal",
+      description:
+        "Sets the overarching shared goal and milestones so all connected agents stay aligned across long runs.",
+      inputSchema: {
+        goal: z.string().describe("Main goal description"),
+        milestones: z.array(z.string()).optional().describe("Optional list of milestones"),
+      },
+    },
+    async ({ goal, milestones = [] }) => {
+      const saved = store.setGoal({ goal, milestones });
+      return { content: [{ type: "text", text: JSON.stringify({ updated: true, sharedGoal: saved }, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "get_goal",
+    {
+      title: "Get Shared Goal",
+      description: "Reads the current shared goal and milestones.",
+      inputSchema: {},
+    },
+    async () => {
+      return { content: [{ type: "text", text: JSON.stringify(store.getGoal(), null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "save_memory",
+    {
+      title: "Save Shared Memory",
+      description:
+        "Upserts a keyed shared memory entry (bounded, LRU-evicted, optional TTL) so agents share findings without re-reading everything or bloating context.",
+      inputSchema: {
+        key: z.string().min(1).describe("Unique memory key (e.g., 'auth_flow', 'deploy_url')"),
+        value: z.string().min(1).describe("Full memory content (max 16KB)"),
+        summary: z.string().optional().describe("Short 1-line summary for compact search results"),
+        tags: z.array(z.string()).optional().describe("Optional tags for filtering"),
+        author: z.string().optional().describe("Author agent alias"),
+        ttlSeconds: z.number().int().positive().optional().describe("Optional auto-expiry in seconds"),
+      },
+    },
+    async (args) => {
+      try {
+        const entry = store.saveMemory(args);
+        return { content: [{ type: "text", text: JSON.stringify({ saved: true, key: entry.key, updatedAt: entry.updatedAt }, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: err.message }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "search_memory",
+    {
+      title: "Search Shared Memory",
+      description:
+        "Searches shared memory and returns compact summaries (key, summary, tags, author) to keep context usage minimal.",
+      inputSchema: {
+        query: z.string().optional().describe("Optional text query"),
+        tag: z.string().optional().describe("Optional tag filter"),
+        limit: z.number().int().min(1).max(30).optional().describe("Max results (default: 10)"),
+      },
+    },
+    async (args) => {
+      const results = store.searchMemory(args);
+      return { content: [{ type: "text", text: JSON.stringify(results, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "get_memory",
+    {
+      title: "Get Shared Memory Entry",
+      description: "Retrieves the full value of a single shared memory entry by key.",
+      inputSchema: {
+        key: z.string().min(1).describe("Memory key to read"),
+      },
+    },
+    async ({ key }) => {
+      const entry = store.getMemory(key);
+      if (!entry) {
+        return { isError: true, content: [{ type: "text", text: `Memory key "${key}" not found` }] };
+      }
+      return { content: [{ type: "text", text: JSON.stringify(entry, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "delete_memory",
+    {
+      title: "Delete Shared Memory Entry",
+      description: "Deletes an obsolete shared memory entry by key.",
+      inputSchema: {
+        key: z.string().min(1).describe("Memory key to delete"),
+      },
+    },
+    async ({ key }) => {
+      const deleted = store.deleteMemory(key);
+      return { content: [{ type: "text", text: JSON.stringify({ deleted, key }, null, 2) }] };
+    }
+  );
+
   return server;
 }

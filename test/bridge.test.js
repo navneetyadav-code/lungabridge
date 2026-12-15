@@ -3,6 +3,7 @@ import express from "express";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createBridgeApp } from "../src/server.js";
+import { BridgeStore } from "../src/bridgeStore.js";
 import { createAutoDispatcher } from "../src/autoDispatch.js";
 
 async function runTests() {
@@ -35,9 +36,12 @@ async function runTests() {
     const { tools } = await antigravityClient.listTools();
     const toolNames = tools.map((t) => t.name).sort();
     assert.deepEqual(toolNames, [
+      "delete_memory",
       "get_antigravity_replies",
       "get_bridge_status",
       "get_default_prompt",
+      "get_goal",
+      "get_memory",
       "get_muse_messages",
       "get_status",
       "instruct_antigravity",
@@ -49,8 +53,11 @@ async function runTests() {
       "rename_agent",
       "reply_to_muse",
       "report_progress",
+      "save_memory",
+      "search_memory",
       "send_to_agent",
       "set_default_prompt",
+      "set_goal",
       "wait_for_agent_messages",
       "wait_for_muse_instruction",
     ]);
@@ -307,6 +314,50 @@ async function runTests() {
         assert.equal(peerMsg.instructions[0].sender, "navneet-agy");
         assert.match(peerMsg.instructions[0].instruction, /Always run tests before replying\./);
         assert.match(peerMsg.instructions[0].instruction, /Review the PR/);
+
+        // 11. Verify Shared Goal + Bounded Shared Memory (100h+ scalability)
+        await antigravityClient.callTool({
+          name: "set_goal",
+          arguments: { goal: "Ship LUNGABRIDGE v2", milestones: ["Auth", "Memory"] },
+        });
+        const goalRes = JSON.parse((await museClient.callTool({ name: "get_goal", arguments: {} })).content[0].text);
+        assert.equal(goalRes.goal, "Ship LUNGABRIDGE v2");
+
+        await antigravityClient.callTool({
+          name: "save_memory",
+          arguments: { key: "deploy_target", value: "Render Docker service", tags: ["infra"], author: "navneet-agy" },
+        });
+        await antigravityClient.callTool({
+          name: "save_memory",
+          arguments: { key: "deploy_target", value: "Render Docker service (updated)", tags: ["infra"], author: "navneet-agy" },
+        });
+
+        const searchRes = JSON.parse(
+          (await museClient.callTool({ name: "search_memory", arguments: { tag: "infra" } })).content[0].text
+        );
+        assert.equal(searchRes.totalEntries, 1);
+        assert.equal(searchRes.entries[0].key, "deploy_target");
+
+        const fullMem = JSON.parse(
+          (await museClient.callTool({ name: "get_memory", arguments: { key: "deploy_target" } })).content[0].text
+        );
+        assert.equal(fullMem.value, "Render Docker service (updated)");
+
+        // Verify strict memory & queue bounds (no unbounded growth over 100h+ runs)
+        const boundedStore = new BridgeStore({ maxChannelItems: 5, maxMemoryEntries: 3 });
+        for (let i = 0; i < 12; i++) {
+          boundedStore.addInstruction({ instruction: `Task ${i}` });
+          boundedStore.addReply({ message: `Reply ${i}` });
+        }
+        assert.equal(boundedStore.getStatus("default").totalInstructions, 5);
+        assert.equal(boundedStore.getStatus("default").totalReplies, 5);
+
+        for (let i = 0; i < 6; i++) {
+          boundedStore.saveMemory({ key: `k${i}`, value: `v${i}` });
+        }
+        assert.equal(boundedStore.searchMemory({ limit: 10 }).totalEntries, 3);
+        assert.equal(boundedStore.getMemory("k0"), null);
+        assert.ok(boundedStore.getMemory("k5"));
       } finally {
         await new Promise((resolve) => autoServer.close(resolve));
       }

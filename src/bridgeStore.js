@@ -3,17 +3,30 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+const MAX_CHANNEL_ITEMS = 200;
+const MAX_MEMORY_ENTRIES = 500;
+const MAX_MEMORY_VALUE_CHARS = 16000;
+
 /**
- * In-memory (with optional JSON persistence for config/aliases) message and instruction
- * broker between Muse, Antigravity, ChatGPT, and any peer MCP/REST agents.
+ * In-memory (with optional JSON persistence for config/aliases/goal/memory) message and
+ * instruction broker between Muse, Antigravity, ChatGPT, and any peer MCP/REST agents.
+ * Queues and shared memory are strictly bounded so 100h+ runs never leak RAM.
  */
 export class BridgeStore extends EventEmitter {
-  constructor({ persistPath = null } = {}) {
+  constructor({
+    persistPath = null,
+    maxChannelItems = MAX_CHANNEL_ITEMS,
+    maxMemoryEntries = MAX_MEMORY_ENTRIES,
+  } = {}) {
     super();
     this.channels = new Map();
     this.agents = new Map();
+    this.memory = new Map();
     this.defaultPrompt = "";
+    this.sharedGoal = { goal: "", milestones: [], updatedAt: null };
     this.persistPath = persistPath;
+    this.maxChannelItems = maxChannelItems;
+    this.maxMemoryEntries = maxMemoryEntries;
     this._agentCounter = 0;
 
     if (this.persistPath) {
@@ -27,6 +40,21 @@ export class BridgeStore extends EventEmitter {
       const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf8"));
       if (typeof raw.defaultPrompt === "string") {
         this.defaultPrompt = raw.defaultPrompt;
+      }
+      if (raw.sharedGoal && typeof raw.sharedGoal === "object") {
+        this.sharedGoal = {
+          goal: String(raw.sharedGoal.goal || ""),
+          milestones: Array.isArray(raw.sharedGoal.milestones) ? raw.sharedGoal.milestones : [],
+          updatedAt: raw.sharedGoal.updatedAt || null,
+        };
+      }
+      if (Array.isArray(raw.memory)) {
+        const now = Date.now();
+        for (const m of raw.memory) {
+          if (m?.key && (!m.expiresAt || Date.parse(m.expiresAt) > now)) {
+            this.memory.set(m.key, m);
+          }
+        }
       }
       if (Array.isArray(raw.agents)) {
         for (const a of raw.agents) {
@@ -56,7 +84,9 @@ export class BridgeStore extends EventEmitter {
       fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
       const payload = {
         defaultPrompt: this.defaultPrompt,
+        sharedGoal: this.sharedGoal,
         agents: Array.from(this.agents.values()),
+        memory: Array.from(this.memory.values()),
       };
       fs.writeFileSync(this.persistPath, JSON.stringify(payload, null, 2));
     } catch {
@@ -78,8 +108,131 @@ export class BridgeStore extends EventEmitter {
 
   applyDefaultPrompt(instruction) {
     const clean = String(instruction || "").trim();
-    if (!this.defaultPrompt) return clean;
-    return `[Default Prompt]\n${this.defaultPrompt}\n\n[Instruction]\n${clean}`;
+    const parts = [];
+    if (this.defaultPrompt) {
+      parts.push(`[Default Prompt]\n${this.defaultPrompt}`);
+    }
+    if (this.sharedGoal?.goal) {
+      parts.push(`[Shared Goal]\n${this.sharedGoal.goal}`);
+    }
+    if (parts.length === 0) return clean;
+    parts.push(`[Instruction]\n${clean}`);
+    return parts.join("\n\n");
+  }
+
+  // --- Shared Goal & Bounded Shared Memory (100h+ Scalable) ---
+
+  getGoal() {
+    return this.sharedGoal;
+  }
+
+  setGoal({ goal = "", milestones = [] } = {}) {
+    this.sharedGoal = {
+      goal: String(goal || "").trim(),
+      milestones: Array.isArray(milestones)
+        ? milestones.map((m) => String(m).trim()).filter(Boolean).slice(0, 50)
+        : [],
+      updatedAt: new Date().toISOString(),
+    };
+    this._savePersistedState();
+    return this.sharedGoal;
+  }
+
+  _pruneExpiredMemory(now = Date.now()) {
+    for (const [k, entry] of this.memory.entries()) {
+      if (entry.expiresAt && Date.parse(entry.expiresAt) <= now) {
+        this.memory.delete(k);
+      }
+    }
+  }
+
+  saveMemory({ key, value, summary = "", tags = [], author = "agent", ttlSeconds = null } = {}) {
+    const cleanKey = String(key || "").trim();
+    if (!cleanKey) throw new Error("Memory key is required");
+
+    this._pruneExpiredMemory();
+
+    const rawVal = typeof value === "string" ? value : JSON.stringify(value ?? "");
+    const clippedVal = rawVal.slice(0, MAX_MEMORY_VALUE_CHARS);
+    const cleanSummary =
+      String(summary || "").trim() || clippedVal.replace(/\s+/g, " ").slice(0, 160);
+    const cleanTags = Array.isArray(tags)
+      ? tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean).slice(0, 10)
+      : [];
+
+    // Re-insert so Map iteration order reflects most-recently-updated (for LRU eviction)
+    if (this.memory.has(cleanKey)) {
+      this.memory.delete(cleanKey);
+    }
+    while (this.memory.size >= this.maxMemoryEntries) {
+      const oldestKey = this.memory.keys().next().value;
+      this.memory.delete(oldestKey);
+    }
+
+    const now = Date.now();
+    const entry = {
+      key: cleanKey,
+      summary: cleanSummary,
+      value: clippedVal,
+      tags: cleanTags,
+      author: String(author || "agent").trim(),
+      updatedAt: new Date(now).toISOString(),
+      expiresAt: ttlSeconds && Number(ttlSeconds) > 0
+        ? new Date(now + Number(ttlSeconds) * 1000).toISOString()
+        : null,
+    };
+
+    this.memory.set(cleanKey, entry);
+    this._savePersistedState();
+    return entry;
+  }
+
+  getMemory(key) {
+    this._pruneExpiredMemory();
+    const entry = this.memory.get(String(key || "").trim());
+    return entry || null;
+  }
+
+  searchMemory({ query = "", tag = "", limit = 10 } = {}) {
+    this._pruneExpiredMemory();
+    const q = String(query || "").trim().toLowerCase();
+    const t = String(tag || "").trim().toLowerCase();
+    const max = Math.max(1, Math.min(Number(limit) || 10, 30));
+
+    const results = [];
+    for (const entry of [...this.memory.values()].reverse()) {
+      if (t && !entry.tags.includes(t)) continue;
+      if (
+        q &&
+        !entry.key.toLowerCase().includes(q) &&
+        !entry.summary.toLowerCase().includes(q) &&
+        !entry.value.toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      results.push({
+        key: entry.key,
+        summary: entry.summary,
+        tags: entry.tags,
+        author: entry.author,
+        updatedAt: entry.updatedAt,
+      });
+      if (results.length >= max) break;
+    }
+
+    return {
+      totalEntries: this.memory.size,
+      returned: results.length,
+      entries: results,
+    };
+  }
+
+  deleteMemory(key) {
+    const existed = this.memory.delete(String(key || "").trim());
+    if (existed) {
+      this._savePersistedState();
+    }
+    return existed;
   }
 
   // --- Agent Registry & Aliases ---
@@ -254,6 +407,10 @@ export class BridgeStore extends EventEmitter {
       dispatchedConversationId: null,
     };
     data.instructions.push(item);
+    if (data.instructions.length > this.maxChannelItems) {
+      const readIdx = data.instructions.findIndex((i) => i.read);
+      data.instructions.splice(readIdx !== -1 ? readIdx : 0, 1);
+    }
     this._recordEvent(data, "instruction", {
       instructionId: item.id,
       sender,
@@ -342,6 +499,10 @@ export class BridgeStore extends EventEmitter {
       createdAt: new Date().toISOString(),
     };
     data.replies.push(reply);
+    if (data.replies.length > this.maxChannelItems) {
+      const readIdx = data.replies.findIndex((r) => r.read);
+      data.replies.splice(readIdx !== -1 ? readIdx : 0, 1);
+    }
 
     if (instructionId) {
       const target = data.instructions.find((item) => item.id === instructionId);
@@ -505,6 +666,8 @@ export class BridgeStore extends EventEmitter {
       channel: name,
       state: active ? "busy" : "idle",
       defaultPrompt: this.defaultPrompt,
+      sharedGoal: this.sharedGoal,
+      memoryCount: this.memory.size,
       agents: this.listAgents(),
       activeTask: formatTask(active),
       lastCompletedTask: formatTask(lastDone),
