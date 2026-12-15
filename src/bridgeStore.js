@@ -344,6 +344,18 @@ export class BridgeStore extends EventEmitter {
     return Array.from(this.agents.values());
   }
 
+  removeAgent(idOrAlias) {
+    const target = this._findAgent(idOrAlias);
+    if (!target) return null;
+    this.agents.delete(target.id);
+    if (target.isLeader && this.agents.size > 0) {
+      const next = this.agents.values().next().value;
+      if (next) next.isLeader = true;
+    }
+    this._savePersistedState();
+    return target;
+  }
+
   // --- Channels & Messaging ---
 
   _getChannel(name = "default") {

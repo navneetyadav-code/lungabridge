@@ -50,6 +50,7 @@ async function runTests() {
       "new_chat",
       "read_chat",
       "register_agent",
+      "remove_agent",
       "rename_agent",
       "reply_to_muse",
       "report_progress",
@@ -385,6 +386,13 @@ async function runTests() {
         assert.equal(boundedStore.searchMemory({ limit: 10 }).totalEntries, 3);
         assert.equal(boundedStore.getMemory("k0"), null);
         assert.ok(boundedStore.getMemory("k5"));
+
+        // 12. Verify remove_agent / DELETE /api/agents/:id
+        const delAgentRes = await fetch(`${baseUrl}/api/agents/rohit-agy`, { method: "DELETE" });
+        assert.equal(delAgentRes.status, 200);
+        const delAgentData = await delAgentRes.json();
+        assert.equal(delAgentData.removed, true);
+        assert.equal(delAgentData.agent.alias, "rohit-agy");
       } finally {
         await new Promise((resolve) => autoServer.close(resolve));
       }

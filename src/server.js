@@ -546,6 +546,15 @@ export function createBridgeApp({
     res.json({ updated: true, agent });
   });
 
+  app.delete("/api/agents/:id", (req, res) => {
+    const removed = store.removeAgent(req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: "Agent not found" });
+      return;
+    }
+    res.json({ removed: true, agent: removed });
+  });
+
   app.get("/api/default-prompt", (_req, res) => {
     res.json({ defaultPrompt: store.getDefaultPrompt() });
   });

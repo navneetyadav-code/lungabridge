@@ -457,6 +457,7 @@
             <button class="secondary small" data-check="${escapeHtml(agent.alias)}">Status</button>
             <button class="secondary small" data-rename="${escapeHtml(agent.id)}" data-alias="${escapeHtml(agent.alias)}">Rename</button>
             ${agent.isLeader ? "" : `<button class="secondary small" data-leader="${escapeHtml(agent.id)}">Make Leader</button>`}
+            <button class="secondary small" data-remove="${escapeHtml(agent.id)}" data-alias="${escapeHtml(agent.alias)}">Remove</button>
           </div>
         `;
         listEl.appendChild(div);
@@ -488,6 +489,17 @@
         btn.addEventListener("click", async () => {
           await fetch(`/api/agents/${encodeURIComponent(btn.getAttribute("data-leader"))}/leader`, {
             method: "POST",
+          });
+          refresh();
+        });
+      });
+
+      listEl.querySelectorAll("[data-remove]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const alias = btn.getAttribute("data-alias");
+          if (!window.confirm(`Remove agent "${alias}"?`)) return;
+          await fetch(`/api/agents/${encodeURIComponent(btn.getAttribute("data-remove"))}`, {
+            method: "DELETE",
           });
           refresh();
         });

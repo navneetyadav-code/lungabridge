@@ -540,6 +540,24 @@ export function createMcpServer(store, dispatcher = null, chatReader = null) {
   );
 
   server.registerTool(
+    "remove_agent",
+    {
+      title: "Remove Agent",
+      description: "Removes a registered agent by ID or alias from the hub.",
+      inputSchema: {
+        target: z.string().min(1).describe("Agent ID or alias to remove"),
+      },
+    },
+    async ({ target }) => {
+      const removed = store.removeAgent(target);
+      if (!removed) {
+        return { isError: true, content: [{ type: "text", text: `Agent "${target}" not found` }] };
+      }
+      return { content: [{ type: "text", text: JSON.stringify({ removed: true, agent: removed }, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
     "send_to_agent",
     {
       title: "Send Message to Agent",
