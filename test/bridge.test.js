@@ -25,6 +25,12 @@ async function runTests() {
     await antigravityClient.connect(agyTransport);
     await museClient.connect(museTransport);
 
+    // 0. Verify connecting MCP clients are auto-registered as agents with aliases
+    const autoAgentsRes = await fetch(`${baseUrl}/api/agents`);
+    const autoAgentsData = await autoAgentsRes.json();
+    assert.ok(autoAgentsData.agents.some((a) => a.alias === "antigravity-test"));
+    assert.ok(autoAgentsData.agents.some((a) => a.alias === "muse-test"));
+
     // 1. Verify tool discovery
     const { tools } = await antigravityClient.listTools();
     const toolNames = tools.map((t) => t.name).sort();

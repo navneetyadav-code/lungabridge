@@ -144,16 +144,28 @@ export function createBridgeApp({
             return;
           }
 
+          const clientInfoName = String(req.body?.params?.clientInfo?.name || "mcp-client").trim();
+          const preferredAlias = typeof req.query.alias === "string" ? req.query.alias.trim() : "";
+
           transport = new StreamableHTTPServerTransport({
             sessionIdGenerator: () => randomUUID(),
             onsessioninitialized: (newSessionId) => {
               transports.set(newSessionId, transport);
+              store.registerAgent({
+                id: newSessionId,
+                alias: preferredAlias,
+                clientName: clientInfoName,
+              });
             },
           });
 
           transport.onclose = () => {
             if (transport.sessionId) {
               transports.delete(transport.sessionId);
+              const agent = store.agents.get(transport.sessionId);
+              if (agent) {
+                agent.status = "offline";
+              }
             }
           };
 
