@@ -419,9 +419,19 @@ export function createBridgeApp({
   // --- Multi-Agent Aliases, Leader & Default Prompt REST Endpoints ---
 
   app.get("/api/agents", (_req, res) => {
+    const agents = store.listAgents().map((agent) => {
+      const chStatus = store.getStatus(agent.alias);
+      return {
+        ...agent,
+        taskState: chStatus.state,
+        activeTask: chStatus.activeTask,
+        unreadInstructions: chStatus.unreadInstructions,
+        activeListeners: chStatus.activeAntigravityListeners,
+      };
+    });
     res.json({
       defaultPrompt: store.getDefaultPrompt(),
-      agents: store.listAgents(),
+      agents,
     });
   });
 

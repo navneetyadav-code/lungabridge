@@ -243,19 +243,31 @@
       for (const agent of agents) {
         const div = document.createElement("div");
         div.className = `agent-item ${agent.isLeader ? "leader" : ""}`;
+        const task = agent.activeTask;
+        const taskText = task
+          ? `Busy: ${task.progress?.currentStep || "Working"}${task.progress?.percent != null ? ` (${task.progress.percent}%)` : ""} • ${task.elapsedSeconds}s`
+          : (agent.unreadInstructions > 0 ? `${agent.unreadInstructions} queued` : "Idle");
         div.innerHTML = `
           <div>
             <strong>${escapeHtml(agent.alias)}</strong>
             ${agent.isLeader ? '<span class="leader-tag">Leader</span>' : ""}
-            <div class="hint">${escapeHtml(agent.role)} • ${escapeHtml(agent.status)}</div>
+            <div class="hint">${escapeHtml(agent.role)} • ${escapeHtml(agent.status)} • ${escapeHtml(taskText)}</div>
           </div>
           <div class="row">
+            <button class="secondary small" data-check="${escapeHtml(agent.alias)}">Status</button>
             <button class="secondary small" data-rename="${escapeHtml(agent.id)}" data-alias="${escapeHtml(agent.alias)}">Rename</button>
             ${agent.isLeader ? "" : `<button class="secondary small" data-leader="${escapeHtml(agent.id)}">Make Leader</button>`}
           </div>
         `;
         listEl.appendChild(div);
       }
+
+      listEl.querySelectorAll("[data-check]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          el("channel").value = btn.getAttribute("data-check");
+          refresh();
+        });
+      });
 
       listEl.querySelectorAll("[data-rename]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -286,15 +298,17 @@
     let promptLoaded = false;
     async function refresh() {
       const channel = el("channel").value || "default";
-      const res = await fetch(`/api/status?channel=${encodeURIComponent(channel)}`, {
-        headers: authHeaders(),
-      });
-      if (res.status === 401) {
+      const [statusRes, agentsRes] = await Promise.all([
+        fetch(`/api/status?channel=${encodeURIComponent(channel)}`, { headers: authHeaders() }),
+        fetch("/api/agents", { headers: authHeaders() }),
+      ]);
+      if (statusRes.status === 401 || agentsRes.status === 401) {
         el("listenerBadge").textContent = "Enter Bearer Token";
         return;
       }
-      const data = await res.json();
-      const agents = data.agents || [];
+      const data = await statusRes.json();
+      const agentsData = await agentsRes.json();
+      const agents = agentsData.agents || data.agents || [];
       el("agentCount").textContent = agents.length;
       el("listeners").textContent = data.activeAntigravityListeners;
       el("totalInst").textContent = data.totalInstructions;
