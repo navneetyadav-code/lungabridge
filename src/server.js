@@ -72,6 +72,7 @@ export function createBridgeApp({
   const resolvedChatReader = chatReader || createChatReader();
 
   app.use(express.json({ limit: "2mb" }));
+  app.use(express.urlencoded({ extended: false }));
 
   // CORS & Optional Origin Validation (DNS Rebinding Defense)
   app.use((req, res, next) => {
@@ -197,12 +198,13 @@ export function createBridgeApp({
   app.use("/mcp2", requireMcpAuth);
   app.use("/api", requireApiAuth);
 
-  // --- Reverse Proxy for LocalBridge (/mcp -> LOCALBRIDGE_TARGET_URL) ---
-  app.all(["/mcp", "/mcp/*splat"], async (req, res) => {
+  // --- Reverse Proxy for LocalBridge (/mcp + OAuth metadata/endpoints -> LOCALBRIDGE_TARGET_URL) ---
+  async function proxyToLocalBridge(req, res, targetUrl, { rewriteOrigin = false } = {}) {
     try {
       const targetBase = new URL(localBridgeUrl);
-      const suffix = req.originalUrl.replace(/^\/mcp/, "");
-      const targetUrl = `${targetBase.origin}${targetBase.pathname.replace(/\/$/, "")}${suffix}`;
+      const proto = req.headers["x-forwarded-proto"] || req.protocol || "http";
+      const host = req.headers["x-forwarded-host"] || req.get("host");
+      const publicOrigin = `${proto}://${host}`;
 
       const forwardHeaders = {};
       for (const key of [
@@ -218,21 +220,41 @@ export function createBridgeApp({
       }
 
       const hasBody = !["GET", "HEAD"].includes(req.method.toUpperCase());
+      let bodyToSend;
+      if (hasBody && req.body !== undefined) {
+        const ct = String(req.headers["content-type"] || "").toLowerCase();
+        if (ct.includes("application/x-www-form-urlencoded")) {
+          bodyToSend = new URLSearchParams(req.body).toString();
+        } else {
+          bodyToSend = JSON.stringify(req.body);
+        }
+      }
+
       const upstream = await fetch(targetUrl, {
         method: req.method,
         headers: forwardHeaders,
-        body: hasBody && req.body !== undefined ? JSON.stringify(req.body) : undefined,
+        body: bodyToSend,
+        redirect: "manual",
       });
 
       res.status(upstream.status);
       upstream.headers.forEach((val, key) => {
-        if (!["transfer-encoding", "connection", "content-encoding"].includes(key.toLowerCase())) {
-          res.setHeader(key, val);
+        const lower = key.toLowerCase();
+        if (["transfer-encoding", "connection", "content-encoding", "content-length"].includes(lower)) {
+          return;
         }
+        const rewritten = val.replaceAll(targetBase.origin, publicOrigin);
+        res.setHeader(key, rewritten);
       });
 
       if (!upstream.body) {
         res.end();
+        return;
+      }
+
+      if (rewriteOrigin) {
+        const text = await upstream.text();
+        res.send(text.replaceAll(targetBase.origin, publicOrigin));
         return;
       }
 
@@ -252,7 +274,31 @@ export function createBridgeApp({
         });
       }
     }
+  }
+
+  app.all(["/mcp", "/mcp/*splat"], (req, res) => {
+    const targetBase = new URL(localBridgeUrl);
+    const suffix = req.originalUrl.replace(/^\/mcp/, "");
+    const targetUrl = `${targetBase.origin}${targetBase.pathname.replace(/\/$/, "")}${suffix}`;
+    return proxyToLocalBridge(req, res, targetUrl);
   });
+
+  app.all(
+    [
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/oauth-authorization-server/*splat",
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/*splat",
+      "/oauth",
+      "/oauth/*splat",
+    ],
+    (req, res) => {
+      const targetBase = new URL(localBridgeUrl);
+      const targetUrl = `${targetBase.origin}${req.originalUrl}`;
+      const isMeta = req.path.startsWith("/.well-known/oauth-");
+      return proxyToLocalBridge(req, res, targetUrl, { rewriteOrigin: isMeta });
+    }
+  );
 
   // --- Streamable HTTP MCP Endpoint (/mcp2) ---
   app.all("/mcp2", async (req, res) => {
