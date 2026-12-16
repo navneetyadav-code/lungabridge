@@ -48,7 +48,7 @@ async function api(path, options = {}) {
     headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(options.body);
   }
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(path, { credentials: "same-origin", ...options, headers });
   if (res.status === 401) {
     openAuthModal();
     throw new Error("Unauthorized");
@@ -79,8 +79,11 @@ function applyTheme(theme) {
 }
 
 function openAuthModal() {
-  $("authModal").classList.add("open");
-  $("authInput").focus();
+  const modal = $("authModal");
+  if (!modal.classList.contains("open")) {
+    modal.classList.add("open");
+    $("authInput").focus();
+  }
 }
 
 function closeAuthModal() {
@@ -483,22 +486,29 @@ function init() {
     e.preventDefault();
     const val = $("authInput").value.trim();
     if (!val) return;
-    state.token = val;
-    localStorage.setItem("lb_token", val);
     try {
-      await fetch("/api/auth/login", {
+      const loginRes = await fetch("/api/ui/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: val }),
+        credentials: "same-origin",
+        body: JSON.stringify({ passKey: val }),
       });
-    } catch {
-      // Bearer token alone is enough if passkey endpoint isn't used
+      if (!loginRes.ok) {
+        const errData = await loginRes.json().catch(() => ({}));
+        toast(errData.error || "Invalid token or passkey");
+        return;
+      }
+      state.token = val;
+      localStorage.setItem("lb_token", val);
+      $("authInput").value = "";
+      closeAuthModal();
+      updateSdkPreview();
+      connectSse();
+      await refreshAll();
+      toast("Authenticated");
+    } catch (err) {
+      toast(err.message || "Authentication failed");
     }
-    closeAuthModal();
-    updateSdkPreview();
-    connectSse();
-    refreshAll();
-    toast("Authenticated");
   });
 
   $("registerAgentForm").addEventListener("submit", async (e) => {

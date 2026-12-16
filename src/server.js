@@ -174,9 +174,10 @@ export function createBridgeApp({
   });
 
   app.post("/api/ui/login", (req, res) => {
-    const provided = String(req.body?.passKey || "");
-    const expected = passKey || authToken;
-    if (!expected || safeEqualStr(provided, expected)) {
+    const provided = String(req.body?.passKey || req.body?.key || "");
+    const matchesPassKey = passKey && safeEqualStr(provided, passKey);
+    const matchesToken = authToken && safeEqualStr(provided, authToken);
+    if ((!passKey && !authToken) || matchesPassKey || matchesToken) {
       const tokenVal = signUiSession(randomUUID());
       res.setHeader(
         "Set-Cookie",
@@ -185,7 +186,7 @@ export function createBridgeApp({
       res.json({ ok: true });
       return;
     }
-    res.status(401).json({ ok: false, error: "Invalid PASS_KEY" });
+    res.status(401).json({ ok: false, error: "Invalid PASS_KEY or Bearer token" });
   });
 
   app.post("/api/ui/logout", (_req, res) => {
