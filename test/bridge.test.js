@@ -47,6 +47,7 @@ async function runTests() {
       "instruct_antigravity",
       "list_agents",
       "list_chats",
+      "list_tasks",
       "new_chat",
       "read_chat",
       "register_agent",
@@ -54,6 +55,7 @@ async function runTests() {
       "rename_agent",
       "reply_to_muse",
       "report_progress",
+      "route_by_capability",
       "save_memory",
       "search_memory",
       "send_to_agent",
@@ -393,6 +395,125 @@ async function runTests() {
         const delAgentData = await delAgentRes.json();
         assert.equal(delAgentData.removed, true);
         assert.equal(delAgentData.agent.alias, "rohit-agy");
+
+        // 13. Verify auto-assigned unique names & zero-duplicate reconnection
+        const dedupStore = new BridgeStore({ persistPath: null });
+        const a1 = dedupStore.registerAgent({ sessionId: "s1", clientKey: "ws-1" });
+        const a2 = dedupStore.registerAgent({ sessionId: "s2", clientKey: "ws-2" });
+        assert.notEqual(a1.alias, a2.alias);
+        dedupStore.disconnectSession("s1");
+        assert.equal(dedupStore.listAgents().find((x) => x.id === a1.id).status, "offline");
+        const a1Reconnected = dedupStore.registerAgent({ sessionId: "s1-new", clientKey: "ws-1" });
+        assert.equal(a1Reconnected.id, a1.id);
+        assert.equal(a1Reconnected.alias, a1.alias);
+        assert.equal(a1Reconnected.reconnectCount, 1);
+        assert.equal(dedupStore.listAgents().length, 2);
+        dedupStore.close();
+
+        // 14. Verify A2A agent-card, /api/tasks, and /api/poll
+        const cardRes = await fetch(`${baseUrl}/.well-known/agent-card.json`);
+        assert.equal(cardRes.status, 200);
+        const card = await cardRes.json();
+        assert.equal(card.name, "LUNGABRIDGE");
+
+        const tasksRes = await fetch(`${baseUrl}/api/tasks`);
+        assert.equal(tasksRes.status, 200);
+        const tasksData = await tasksRes.json();
+        assert.ok(Array.isArray(tasksData.tasks) && tasksData.tasks.length > 0);
+
+        const pollRes = await fetch(`${baseUrl}/api/poll?since=0&timeoutMs=1000`);
+        assert.equal(pollRes.status, 200);
+        const pollData = await pollRes.json();
+        assert.ok(Array.isArray(pollData.events) && pollData.events.length > 0);
+
+        // 15. Verify public /health and /healthz endpoints
+        const healthRes = await fetch(`${baseUrl}/health`);
+        assert.equal(healthRes.status, 200);
+        const healthData = await healthRes.json();
+        assert.equal(healthData.ok, true);
+        assert.equal(healthData.status, "healthy");
+
+        const healthzRes = await fetch(`${baseUrl}/healthz`);
+        assert.equal(healthzRes.status, 200);
+
+        // 16. Verify priority queue, task cancel/retry, capability routing, metrics & webhooks
+        const pqStore = new BridgeStore({ persistPath: null });
+        pqStore.addInstruction({ instruction: "Low task", priority: "low", channel: "pq" });
+        pqStore.addInstruction({ instruction: "High task", priority: "high", channel: "pq" });
+        const picked = pqStore.getInstructions({ channel: "pq", unreadOnly: true, markRead: true });
+        assert.equal(picked[0].rawInstruction, "High task");
+        assert.equal(picked[1].rawInstruction, "Low task");
+        pqStore.close();
+
+        const regCapRes = await fetch(`${baseUrl}/api/agents/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clientKey: "py-cap-1", capabilities: ["python", "ml"] }),
+        });
+        assert.equal(regCapRes.status, 201);
+        const capAgent = (await regCapRes.json()).agent;
+
+        const routeRes = await fetch(`${baseUrl}/api/route`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ capability: "python", message: "Run ML script" }),
+        });
+        assert.equal(routeRes.status, 201);
+        const routed = await routeRes.json();
+        assert.equal(routed.routedTo, capAgent.alias);
+
+        const cancelRes = await fetch(`${baseUrl}/api/tasks/${routed.item.id}/cancel`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: "No longer needed" }),
+        });
+        assert.equal(cancelRes.status, 200);
+        assert.equal((await cancelRes.json()).task.status, "cancelled");
+
+        const retryRes = await fetch(`${baseUrl}/api/tasks/${routed.item.id}/retry`, { method: "POST" });
+        assert.equal(retryRes.status, 201);
+        assert.equal((await retryRes.json()).retried, true);
+
+        const metricsRes = await fetch(`${baseUrl}/api/metrics`);
+        assert.equal(metricsRes.status, 200);
+        const metricsData = await metricsRes.json();
+        assert.ok(metricsData.tasksTotal > 0);
+
+        const hookAdd = await fetch(`${baseUrl}/api/webhooks`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: "https://example.com/hook" }),
+        });
+        assert.equal(hookAdd.status, 201);
+        const hookId = (await hookAdd.json()).webhook.id;
+        const hookDel = await fetch(`${baseUrl}/api/webhooks/${hookId}`, { method: "DELETE" });
+        assert.equal(hookDel.status, 200);
+
+        // 17. Verify MCP Resources & Prompts
+        const { resources } = await antigravityClient.listResources();
+        assert.ok(resources.some((r) => r.uri === "lungabridge://goal"));
+        const { prompts } = await antigravityClient.listPrompts();
+        assert.ok(prompts.some((p) => p.name === "coordinate_swarm"));
+
+        // 18. Verify /api/all-messages and POST /api/tasks/:id/discard
+        const sendDiscardRes = await fetch(`${baseUrl}/api/send`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ from: "leader", to: "discard-room", message: "Oops wrong prompt" }),
+        });
+        const sentItemId = (await sendDiscardRes.json()).items[0].id;
+        const discardRes = await fetch(`${baseUrl}/api/tasks/${sentItemId}/discard`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: "User discarded" }),
+        });
+        assert.equal(discardRes.status, 200);
+        assert.equal((await discardRes.json()).item.status, "discarded");
+
+        const allMsgsRes = await fetch(`${baseUrl}/api/all-messages`);
+        assert.equal(allMsgsRes.status, 200);
+        const allMsgs = await allMsgsRes.json();
+        assert.ok(allMsgs.messages.some((m) => m.id === sentItemId && m.status === "discarded"));
       } finally {
         await new Promise((resolve) => autoServer.close(resolve));
       }

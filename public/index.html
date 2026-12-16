@@ -1,745 +1,378 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-theme="dark">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LUNGABRIDGE — Multi-Agent MCP Control Center</title>
-  <style>
-    :root {
-      --bg: #090d16;
-      --panel: #111827;
-      --border: #222d44;
-      --text: #e6edf7;
-      --muted: #8b9bb4;
-      --accent: #34d399;
-      --muse: #a78bfa;
-      --agy: #38bdf8;
-      --gold: #fbbf24;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: radial-gradient(circle at top, #131c31 0%, var(--bg) 60%);
-      color: var(--text);
-      min-height: 100vh;
-      padding: 24px;
-    }
-    .hidden { display: none !important; }
-    .lock-wrap {
-      min-height: calc(100vh - 48px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .lock-card {
-      width: 100%;
-      max-width: 400px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 28px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
-      display: grid;
-      gap: 14px;
-      text-align: center;
-    }
-    .lock-logo { font-size: 40px; }
-    .container { max-width: 1060px; margin: 0 auto; display: grid; gap: 16px; }
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px 20px;
-    }
-    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-    h1 { margin: 0; font-size: 20px; letter-spacing: 0.04em; }
-    h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .badge {
-      font-size: 12px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      color: var(--accent);
-    }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
-    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    @media (max-width: 780px) { .two-col { grid-template-columns: 1fr; } }
-    .stat { background: rgba(255,255,255,0.02); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); }
-    .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
-    .stat-value { font-size: 22px; font-weight: 700; margin-top: 4px; }
-    textarea, input, select {
-      width: 100%;
-      background: #070a10;
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-      font: inherit;
-      font-size: 13px;
-    }
-    button {
-      background: linear-gradient(135deg, var(--muse), #818cf8);
-      color: #090b10;
-      border: none;
-      border-radius: 8px;
-      padding: 9px 14px;
-      font-weight: 600;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    button.secondary {
-      background: #1e293b;
-      color: var(--text);
-      border: 1px solid var(--border);
-    }
-    button.small { padding: 5px 10px; font-size: 12px; }
-    button:hover { opacity: 0.9; }
-    .row { display: flex; gap: 8px; align-items: center; }
-    .agent-list { display: grid; gap: 10px; margin-bottom: 12px; }
-    .agent-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: rgba(255,255,255,0.02);
-      flex-wrap: wrap;
-    }
-    .agent-item.leader { border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.04); }
-    .agent-left { display: flex; align-items: center; gap: 12px; }
-    .agent-avatar {
-      width: 42px;
-      height: 42px;
-      border-radius: 10px;
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 20px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-      position: relative;
-      overflow: hidden;
-    }
-    .status-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      display: inline-block;
-      margin-right: 5px;
-      background: #64748b;
-    }
-    .status-dot.connected { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
-    .leader-tag {
-      font-size: 11px;
-      color: var(--gold);
-      border: 1px solid rgba(251, 191, 36, 0.45);
-      padding: 2px 7px;
-      border-radius: 999px;
-      margin-left: 6px;
-    }
-    .events { display: grid; gap: 8px; max-height: 300px; overflow-y: auto; }
-    .event {
-      padding: 10px 12px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: rgba(255,255,255,0.02);
-      font-size: 13px;
-    }
-    .event.instruction { border-left: 3px solid var(--muse); }
-    .event.reply { border-left: 3px solid var(--agy); }
-    .event.progress { border-left: 3px solid var(--accent); }
-    .meta { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
-    .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
-    .err { color: #f87171; font-size: 13px; min-height: 18px; }
-  </style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LUNGABRIDGE — Multi-Agent MCP & A2A Control Center</title>
+  <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <!-- Lock Screen (asks PASS_KEY once per browser session) -->
-  <div id="lockScreen" class="lock-wrap">
-    <form id="loginForm" class="lock-card">
-      <div class="lock-logo">🔐</div>
-      <h1 style="font-size: 22px;">LUNGABRIDGE</h1>
-      <p class="hint">Enter your PASS_KEY to unlock the Multi-Agent Hub</p>
-      <input id="passKeyInput" type="password" placeholder="Enter PASS_KEY…" autocomplete="current-password" required />
-      <button type="submit">Unlock Hub</button>
-      <div id="loginError" class="err"></div>
-    </form>
-  </div>
-
-  <!-- Main Dashboard -->
-  <div id="appScreen" class="container hidden">
-    <div class="card">
-      <header>
-        <div>
-          <h1>LUNGABRIDGE — Multi-Agent Hub</h1>
-          <p class="hint">
-            MCP: <code>/mcp2</code> &nbsp;|&nbsp; LocalBridge Proxy: <code>/mcp</code> &nbsp;|&nbsp; REST: <code>/api/send</code>
-          </p>
-        </div>
-        <div class="row">
-          <input id="channel" value="default" placeholder="Channel" style="max-width: 140px;" />
-          <span class="badge" id="listenerBadge">Online</span>
-          <button id="toggleSetupBtn" class="secondary small">Setup</button>
-          <button id="logoutBtn" class="secondary small">Lock</button>
-        </div>
-      </header>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">LB</div>
+      <div>
+        <h1>LUNGABRIDGE v2</h1>
+        <small data-i18n="brandSubtitle">Multi-Agent MCP &amp; A2A Control Center</small>
+      </div>
     </div>
 
-    <div id="setupSection" class="card hidden">
-      <h2>
-        <span>⚡ Setup — Universal AI Agent Auto-Onboarding Prompt</span>
-        <button id="closeSetupBtn" class="secondary small">Close</button>
-      </h2>
-      <p class="hint" style="margin-bottom: 12px;">
-        Copy this prompt and paste it into any AI agent (Antigravity, ChatGPT, Claude, Cursor, or CLI) to connect it automatically.
-      </p>
-      <div class="row" style="flex-wrap: wrap; margin-bottom: 10px;">
-        <input id="setupAlias" value="new-agent" placeholder="Agent Alias (e.g. rohit-agy, chatgpt)" style="max-width: 220px;" />
-        <select id="setupType" style="max-width: 220px;">
-          <option value="antigravity">Antigravity (IDE / App)</option>
-          <option value="remote">ChatGPT / Claude / Muse</option>
-          <option value="cli">CLI / Custom REST Agent</option>
+    <div class="topbar-controls">
+      <span class="pill" id="sseStatusPill">
+        <span class="dot" id="sseDot"></span>
+        <span id="sseLabel">Connecting...</span>
+      </span>
+
+      <span class="pill">
+        <span data-i18n="pollMode">Polling</span>:
+        <select id="pollIntervalSelect" class="compact">
+          <option value="1000">1s (Turbo)</option>
+          <option value="2000" selected>2s (Fast)</option>
+          <option value="5000">5s (Normal)</option>
+          <option value="15000">15s (Eco)</option>
+          <option value="0">Manual</option>
         </select>
-        <input id="setupToken" type="password" placeholder="Optional: paste LUNGABRIDGE_TOKEN" style="max-width: 260px;" />
-        <button id="copySetupBtn">Copy Setup Prompt</button>
-        <span class="hint" id="copySetupHint"></span>
-      </div>
-      <textarea id="setupPromptBox" rows="12" readonly style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;"></textarea>
-    </div>
+      </span>
 
-    <div class="card grid">
-      <div class="stat"><div class="stat-label">Connected Agents</div><div class="stat-value" id="agentCount">0</div></div>
-      <div class="stat"><div class="stat-label">Active Listeners</div><div class="stat-value" id="listeners">0</div></div>
-      <div class="stat"><div class="stat-label">Shared Memory</div><div class="stat-value" id="memoryCount">0</div></div>
-      <div class="stat"><div class="stat-label">Total Replies</div><div class="stat-value" id="totalReplies">0</div></div>
-    </div>
+      <select id="langSelect" class="compact" aria-label="Language"></select>
 
-    <div class="two-col">
-      <div class="card">
-        <h2>
-          <span>Shared Goal (100h+ Persistent)</span>
-          <span class="hint" id="goalSavedHint"></span>
-        </h2>
-        <div style="display: grid; gap: 10px;">
-          <textarea id="sharedGoal" rows="3" placeholder="e.g. Build & verify WhatsGateway features end-to-end."></textarea>
-          <div class="row">
-            <button id="saveGoalBtn">Save Goal</button>
+      <button class="btn sm" id="themeToggleBtn" type="button">Theme</button>
+      <button class="btn sm" id="refreshNowBtn" type="button">Sync</button>
+      <button class="btn sm" id="authBtn" type="button">Token</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <button class="nav-btn active" data-view="overview">
+        <span data-i18n="navOverview">Overview</span>
+        <span class="badge" id="navAgentsBadge">0</span>
+      </button>
+      <button class="nav-btn" data-view="agents">
+        <span data-i18n="navAgents">Agents</span>
+        <span class="badge" id="navOnlineBadge">0</span>
+      </button>
+      <button class="nav-btn" data-view="tasks">
+        <span data-i18n="navTasks">Tasks &amp; Traces</span>
+        <span class="badge" id="navTasksBadge">0</span>
+      </button>
+      <button class="nav-btn" data-view="router">
+        <span data-i18n="navRouter">Message Router</span>
+      </button>
+      <button class="nav-btn" data-view="memory">
+        <span data-i18n="navMemory">Goal &amp; Memory</span>
+        <span class="badge" id="navMemBadge">0</span>
+      </button>
+      <button class="nav-btn" data-view="prompt">
+        <span data-i18n="navPrompt">Default Prompt</span>
+      </button>
+      <button class="nav-btn" data-view="sdks">
+        <span data-i18n="navSdks">Render &amp; SDKs</span>
+      </button>
+      <button class="nav-btn" data-view="logs">
+        <span data-i18n="navLogs">Live Events</span>
+        <span class="badge" id="navEventsBadge">0</span>
+      </button>
+    </aside>
+
+    <main class="main">
+      <!-- OVERVIEW -->
+      <section class="view active" id="view-overview">
+        <div class="kpi-grid">
+          <div class="card">
+            <div class="kpi-label" data-i18n="connectedAgents">Connected Agents</div>
+            <div class="kpi-value" id="kpiAgents">0</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label" data-i18n="activeTasks">Active Tasks</div>
+            <div class="kpi-value" id="kpiTasks">0</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label" data-i18n="memoryEntries">Memory Entries</div>
+            <div class="kpi-value" id="kpiMemory">0</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label" data-i18n="storageEngine">Storage Engine</div>
+            <div class="kpi-value" id="kpiStorage">SQLite</div>
           </div>
         </div>
-      </div>
 
-      <div class="card">
-        <h2>
-          <span>Global Default Prompt (Auto-Attached)</span>
-          <span class="hint" id="promptSavedHint"></span>
-        </h2>
-        <div style="display: grid; gap: 10px;">
-          <textarea id="defaultPrompt" rows="3" placeholder="e.g. Always reply concisely and run tests before committing."></textarea>
-          <div class="row">
-            <button id="savePromptBtn">Save Default Prompt</button>
-            <button id="clearPromptBtn" class="secondary">Clear</button>
+        <div class="grid-2">
+          <div class="card">
+            <h3>Active Agents &amp; Reconnect Health</h3>
+            <div id="overviewAgentsList" class="col"></div>
+          </div>
+          <div class="card">
+            <h3>Recent Activity &amp; Poll Metrics</h3>
+            <div class="row" style="margin-bottom: 10px;">
+              <span class="tag" id="pollMetricsTag">Polls: 0 | Last: —</span>
+              <span class="tag" id="mcpSessionsTag">MCP Sessions: 0</span>
+              <span class="tag" id="serverMetricsTag">Uptime: 0s | RAM: —</span>
+            </div>
+            <div id="overviewEventsList" class="col"></div>
           </div>
         </div>
-      </div>
-    </div>
+      </section>
 
-    <div class="two-col">
-      <div class="card">
-        <h2>
-          <span>Live Agents & Aliases</span>
-          <span class="badge" id="agentNamesSummary">0 agents</span>
-        </h2>
-        <div class="agent-list" id="agentList"></div>
-        <div class="row">
-          <input id="newAlias" placeholder="Alias (e.g. antigravity-1, chatgpt, rohit)" />
-          <select id="newRole" style="max-width: 115px;">
-            <option value="worker">Worker</option>
-            <option value="leader">Leader</option>
-          </select>
-          <button id="addAgentBtn" class="secondary">Add</button>
+      <!-- AGENTS -->
+      <section class="view" id="view-agents">
+        <div class="card">
+          <h2 data-i18n="registerAgent">Register Agent</h2>
+          <form id="registerAgentForm" class="grid-2">
+            <div class="col">
+              <label>Preferred Alias (optional — auto-assigned if blank)</label>
+              <input id="regAlias" placeholder="Auto-assigned if empty" />
+            </div>
+            <div class="col">
+              <label>Stable Client Key (prevents duplicates on reconnect)</label>
+              <input id="regClientKey" placeholder="e.g. workstation-01" />
+            </div>
+            <div class="col">
+              <label>Role</label>
+              <select id="regRole">
+                <option value="worker">worker</option>
+                <option value="leader">leader</option>
+                <option value="coder">coder</option>
+                <option value="reviewer">reviewer</option>
+                <option value="researcher">researcher</option>
+              </select>
+            </div>
+            <div class="col">
+              <label>Capabilities (comma-separated)</label>
+              <input id="regCapabilities" placeholder="python, git, browser, sql" />
+            </div>
+            <div class="row">
+              <button class="btn primary" type="submit" data-i18n="registerAgent">Register Agent</button>
+            </div>
+          </form>
         </div>
-      </div>
 
-      <div class="card">
-        <h2>Send Message (Leader / Peer-to-Peer)</h2>
-        <div style="display: grid; gap: 10px;">
-          <div class="row">
-            <select id="fromAgent"></select>
-            <span style="color: var(--muted);">→</span>
-            <select id="toAgent"></select>
+        <div class="card">
+          <h2>Agent Registry (Zero-Duplicate Sessions)</h2>
+          <div id="agentsGrid" class="grid-2"></div>
+        </div>
+      </section>
+
+      <!-- TASKS & TRACES -->
+      <section class="view" id="view-tasks">
+        <div class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
+            <h2>Task Lifecycle &amp; Trace Board</h2>
+            <select id="taskStatusFilter" class="compact">
+              <option value="all">All Statuses</option>
+              <option value="pending">Pending (Queued)</option>
+              <option value="delivered">Delivered</option>
+              <option value="in_progress">In Progress</option>
+              <option value="completed">Completed</option>
+              <option value="discarded">Discarded</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
           </div>
-          <textarea id="instruction" rows="4" placeholder="Write an instruction (Goal + Default Prompt attached automatically)…"></textarea>
-          <div class="row">
-            <button id="sendBtn">Send Message</button>
-            <span class="hint" id="sendStatus"></span>
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Trace / Time</th>
+                  <th>Route</th>
+                  <th>Instruction</th>
+                  <th>Status / Progress</th>
+                  <th>Reply</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="tasksTableBody"></tbody>
+            </table>
           </div>
         </div>
-      </div>
-    </div>
 
-    <div class="card">
-      <h2>Shared Memory (Bounded, Keyed Facts)</h2>
-      <div class="events" id="memoryList" style="max-height: 190px; margin-bottom: 10px;"></div>
-      <div class="row" style="flex-wrap: wrap;">
-        <input id="memKey" placeholder="Key (e.g. deploy_url)" style="max-width: 180px;" />
-        <input id="memVal" placeholder="Fact / note value…" />
-        <button id="saveMemBtn" class="secondary">Save Memory</button>
-      </div>
-    </div>
+        <div class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
+            <h3>All Messages Feed (Queue + Delivered + Replies + Discarded)</h3>
+            <select id="msgKindFilter" class="compact">
+              <option value="all">All Messages</option>
+              <option value="queued">Queued Only</option>
+              <option value="instruction">Instructions Only</option>
+              <option value="reply">Replies Only</option>
+              <option value="discarded">Discarded Only</option>
+            </select>
+          </div>
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time / Kind</th>
+                  <th>Channel / Route</th>
+                  <th>Message</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="allMessagesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
-    <div class="card">
-      <h2>Live Bridge Events</h2>
-      <div class="events" id="events"></div>
-    </div>
-  </div>
-
-  <script>
-    const el = (id) => document.getElementById(id);
-    let pollTimer = null;
-    let promptLoaded = false;
-    let goalLoaded = false;
-
-    function escapeHtml(s) {
-      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    }
-
-    // Deterministic stylish emoji + gradient avatar generated per agent alias/role
-    const AVATAR_PALETTES = [
-      ["#6366f1", "#a855f7"],
-      ["#0ea5e9", "#22d3ee"],
-      ["#10b981", "#34d399"],
-      ["#f59e0b", "#f97316"],
-      ["#ec4899", "#f43f5e"],
-      ["#8b5cf6", "#3b82f6"],
-    ];
-
-    function pickAgentVisual(agent) {
-      const text = `${agent.alias} ${agent.clientName || ""} ${agent.role || ""}`.toLowerCase();
-      let emoji = "🤖";
-      if (agent.isLeader) emoji = "👑";
-      else if (text.includes("anti") || text.includes("agy")) emoji = "🚀";
-      else if (text.includes("muse") || text.includes("kuchu")) emoji = "✨";
-      else if (text.includes("gpt") || text.includes("openai")) emoji = "🧠";
-      else if (text.includes("claude")) emoji = "🦊";
-      else if (text.includes("cli")) emoji = "💻";
-      else if (text.includes("friend") || text.includes("rohit")) emoji = "🤝";
-
-      let hash = 0;
-      for (let i = 0; i < agent.alias.length; i++) {
-        hash = (hash * 31 + agent.alias.charCodeAt(i)) >>> 0;
-      }
-      const [c1, c2] = agent.isLeader
-        ? ["#f59e0b", "#fbbf24"]
-        : AVATAR_PALETTES[hash % AVATAR_PALETTES.length];
-      return { emoji, gradient: `linear-gradient(135deg, ${c1}, ${c2})` };
-    }
-
-    function showLock(msg = "") {
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = null;
-      sessionStorage.removeItem("lungabridge_unlocked");
-      el("appScreen").classList.add("hidden");
-      el("lockScreen").classList.remove("hidden");
-      el("loginError").textContent = msg;
-      el("passKeyInput").focus();
-    }
-
-    function showApp() {
-      sessionStorage.setItem("lungabridge_unlocked", "1");
-      el("lockScreen").classList.add("hidden");
-      el("appScreen").classList.remove("hidden");
-      el("loginError").textContent = "";
-      refresh();
-      if (!pollTimer) {
-        pollTimer = setInterval(refresh, 2500);
-      }
-    }
-
-    async function checkSession() {
-      const res = await fetch("/api/ui/session");
-      const data = await res.json();
-      if (data.authenticated) {
-        showApp();
-      } else {
-        showLock();
-      }
-    }
-
-    el("loginForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const passKey = el("passKeyInput").value;
-      const res = await fetch("/api/ui/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passKey }),
-      });
-      if (res.ok) {
-        el("passKeyInput").value = "";
-        showApp();
-      } else {
-        el("loginError").textContent = "Invalid PASS_KEY. Please try again.";
-      }
-    });
-
-    el("logoutBtn").addEventListener("click", async () => {
-      await fetch("/api/ui/logout", { method: "POST" });
-      showLock();
-    });
-
-    function syncAgentDropdowns(agents) {
-      const fromSel = el("fromAgent");
-      const toSel = el("toAgent");
-      const prevFrom = fromSel.value;
-      const prevTo = toSel.value;
-
-      const aliases = agents.map((a) => a.alias);
-      const leader = agents.find((a) => a.isLeader)?.alias || aliases[0] || "leader";
-
-      fromSel.innerHTML = "";
-      for (const name of Array.from(new Set([leader, "leader", "muse", ...aliases]))) {
-        const opt = document.createElement("option");
-        opt.value = name;
-        opt.textContent = name;
-        fromSel.appendChild(opt);
-      }
-      if (prevFrom) fromSel.value = prevFrom;
-
-      toSel.innerHTML = "";
-      for (const name of ["default", "all", ...aliases]) {
-        const opt = document.createElement("option");
-        opt.value = name;
-        opt.textContent = name === "all" ? "all (Broadcast)" : name;
-        toSel.appendChild(opt);
-      }
-      if (prevTo) toSel.value = prevTo;
-    }
-
-    function renderAgents(agents) {
-      const listEl = el("agentList");
-      listEl.innerHTML = "";
-      el("agentNamesSummary").textContent =
-        agents.length === 0
-          ? "0 agents"
-          : `${agents.length} online: ${agents.map((a) => `${pickAgentVisual(a).emoji} ${a.alias}`).join(", ")}`;
-
-      if (agents.length === 0) {
-        listEl.innerHTML = '<div class="hint">No agents connected yet. Add one below or connect via /mcp2.</div>';
-        return;
-      }
-
-      for (const agent of agents) {
-        const vis = pickAgentVisual(agent);
-        const div = document.createElement("div");
-        div.className = `agent-item ${agent.isLeader ? "leader" : ""}`;
-        const task = agent.activeTask;
-        const taskText = task
-          ? `Busy: ${task.progress?.currentStep || "Working"}${task.progress?.percent != null ? ` (${task.progress.percent}%)` : ""} • ${task.elapsedSeconds}s`
-          : (agent.unreadInstructions > 0 ? `${agent.unreadInstructions} queued` : "Idle");
-
-        div.innerHTML = `
-          <div class="agent-left">
-            <div class="agent-avatar" style="background: ${vis.gradient}">${vis.emoji}</div>
-            <div>
-              <div>
-                <strong>${escapeHtml(agent.alias)}</strong>
-                ${agent.isLeader ? '<span class="leader-tag">Leader</span>' : ""}
+      <!-- MESSAGE ROUTER -->
+      <section class="view" id="view-router">
+        <div class="card">
+          <h2 data-i18n="sendMessage">Send Message</h2>
+          <form id="sendForm" class="col">
+            <div class="grid-2">
+              <div class="col">
+                <label>From</label>
+                <input id="sendFrom" value="leader" />
               </div>
-              <div class="hint">
-                <span class="status-dot ${agent.status === "connected" ? "connected" : ""}"></span>
-                ${escapeHtml(agent.role)} • ${escapeHtml(agent.status)} • ${escapeHtml(taskText)}
+              <div class="col">
+                <label>To (Alias or "all")</label>
+                <select id="sendTo"></select>
+              </div>
+              <div class="col">
+                <label>Priority</label>
+                <select id="sendPriority">
+                  <option value="normal">normal</option>
+                  <option value="high">high</option>
+                  <option value="low">low</option>
+                </select>
+              </div>
+              <div class="col">
+                <label>Wait for Reply</label>
+                <select id="sendWait">
+                  <option value="false">Async (Queue immediately)</option>
+                  <option value="true">Sync (Wait up to 30s)</option>
+                </select>
               </div>
             </div>
+            <label>Message / Instruction</label>
+            <textarea id="sendMessageInput" placeholder="Write instruction or task..."></textarea>
+            <div class="row">
+              <button class="btn primary" type="submit" data-i18n="sendMessage">Send Message</button>
+              <button class="btn danger" id="discardLastSentBtn" type="button" style="display: none;">Discard Sent Prompt</button>
+            </div>
+          </form>
+          <pre class="code-box" id="sendResultBox" style="margin-top: 12px; display: none;"></pre>
+        </div>
+
+        <div class="card">
+          <h3>Route by Capability</h3>
+          <form id="routeCapForm" class="grid-2">
+            <input id="capNameInput" placeholder="Capability (e.g. python, git, browser)" required />
+            <input id="capMsgInput" placeholder="Instruction for matching agent..." required />
+            <div class="row">
+              <button class="btn primary" type="submit">Route Task</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- GOAL & MEMORY -->
+      <section class="view" id="view-memory">
+        <div class="grid-2">
+          <div class="card">
+            <h2 data-i18n="saveGoal">Shared Goal</h2>
+            <form id="goalForm" class="col">
+              <label>Current Goal</label>
+              <textarea id="goalInput" placeholder="Describe the shared objective..."></textarea>
+              <label>Milestones (one per line)</label>
+              <textarea id="milestonesInput" placeholder="Milestone 1&#10;Milestone 2"></textarea>
+              <button class="btn primary" type="submit" data-i18n="saveGoal">Save Goal</button>
+            </form>
           </div>
-          <div class="row">
-            <button class="secondary small" data-check="${escapeHtml(agent.alias)}">Status</button>
-            <button class="secondary small" data-rename="${escapeHtml(agent.id)}" data-alias="${escapeHtml(agent.alias)}">Rename</button>
-            ${agent.isLeader ? "" : `<button class="secondary small" data-leader="${escapeHtml(agent.id)}">Make Leader</button>`}
-            <button class="secondary small" data-remove="${escapeHtml(agent.id)}" data-alias="${escapeHtml(agent.alias)}">Remove</button>
+
+          <div class="card">
+            <h2 data-i18n="saveMemory">Save Memory Entry</h2>
+            <form id="memoryForm" class="col">
+              <input id="memKey" placeholder="Key (e.g. deploy.url)" required />
+              <input id="memTags" placeholder="Tags (comma-separated)" />
+              <textarea id="memValue" placeholder="Value or JSON..."></textarea>
+              <input id="memTtl" type="number" min="0" placeholder="TTL seconds (optional)" />
+              <button class="btn primary" type="submit" data-i18n="saveMemory">Save Memory</button>
+            </form>
           </div>
-        `;
-        listEl.appendChild(div);
-      }
+        </div>
 
-      listEl.querySelectorAll("[data-check]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          el("channel").value = btn.getAttribute("data-check");
-          refresh();
-        });
-      });
+        <div class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+            <h3>Shared Memory Explorer</h3>
+            <input id="memSearchInput" class="compact" placeholder="Search memory..." />
+          </div>
+          <div id="memoryList" class="col"></div>
+        </div>
+      </section>
 
-      listEl.querySelectorAll("[data-rename]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const current = btn.getAttribute("data-alias");
-          const next = window.prompt(`Rename alias "${current}" to:`, current);
-          if (!next || next.trim() === current) return;
-          const res = await fetch(`/api/agents/${encodeURIComponent(btn.getAttribute("data-rename"))}/alias`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ newAlias: next.trim() }),
-          });
-          if (!res.ok) alert("Could not rename alias");
-          refresh();
-        });
-      });
+      <!-- DEFAULT PROMPT -->
+      <section class="view" id="view-prompt">
+        <div class="card">
+          <h2 data-i18n="savePrompt">Global Default Prompt</h2>
+          <p class="kpi-label">Automatically prepended to instructions and peer messages.</p>
+          <form id="promptForm" class="col">
+            <textarea id="defaultPromptInput" style="min-height: 160px;" placeholder="Enter global instructions..."></textarea>
+            <div class="row">
+              <button class="btn primary" type="submit" data-i18n="savePrompt">Save Default Prompt</button>
+            </div>
+          </form>
+        </div>
+      </section>
 
-      listEl.querySelectorAll("[data-leader]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          await fetch(`/api/agents/${encodeURIComponent(btn.getAttribute("data-leader"))}/leader`, {
-            method: "POST",
-          });
-          refresh();
-        });
-      });
+      <!-- RENDER & SDKS -->
+      <section class="view" id="view-sdks">
+        <div class="card">
+          <h2>Multi-Language SDK &amp; Render Connection Generator</h2>
+          <div class="grid-2" style="margin-bottom: 12px;">
+            <div class="col">
+              <label>Target Language / Client</label>
+              <select id="sdkSelect"></select>
+            </div>
+            <div class="col">
+              <label>Server URL (Render or Local)</label>
+              <input id="sdkBaseUrl" />
+            </div>
+          </div>
+          <div class="row" style="margin-bottom: 10px;">
+            <button class="btn primary sm" id="copySdkBtn" type="button" data-i18n="copyCode">Copy Code</button>
+            <a class="btn sm" href="/.well-known/agent-card.json" target="_blank" rel="noopener">View A2A Agent Card</a>
+          </div>
+          <pre class="code-box" id="sdkCodeBox"></pre>
+        </div>
 
-      listEl.querySelectorAll("[data-remove]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const alias = btn.getAttribute("data-alias");
-          if (!window.confirm(`Remove agent "${alias}"?`)) return;
-          await fetch(`/api/agents/${encodeURIComponent(btn.getAttribute("data-remove"))}`, {
-            method: "DELETE",
-          });
-          refresh();
-        });
-      });
-    }
+        <div class="card">
+          <h3>Outbound Webhooks</h3>
+          <form id="webhookForm" class="row" style="margin-bottom: 12px;">
+            <input id="webhookUrlInput" style="flex:1" placeholder="https://example.com/webhook" required />
+            <button class="btn primary" type="submit">Add Webhook</button>
+          </form>
+          <div id="webhooksList" class="col"></div>
+        </div>
+      </section>
 
-    async function refresh() {
-      const channel = el("channel").value || "default";
-      const [statusRes, agentsRes, memRes] = await Promise.all([
-        fetch(`/api/status?channel=${encodeURIComponent(channel)}`),
-        fetch("/api/agents"),
-        fetch("/api/memory?limit=15"),
-      ]);
-      if (statusRes.status === 401 || agentsRes.status === 401) {
-        showLock("Session expired. Please enter PASS_KEY.");
-        return;
-      }
-      const data = await statusRes.json();
-      const agentsData = await agentsRes.json();
-      const memData = memRes.ok ? await memRes.json() : { entries: [] };
-      const agents = agentsData.agents || data.agents || [];
+      <!-- LIVE EVENTS -->
+      <section class="view" id="view-logs">
+        <div class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+            <h2>Live Event Stream (SSE + Delta Poll)</h2>
+            <button class="btn sm" id="clearLogsBtn" type="button">Clear</button>
+          </div>
+          <div id="liveEventsList" class="col"></div>
+        </div>
+      </section>
+    </main>
+  </div>
 
-      el("agentCount").textContent = agents.length;
-      el("listeners").textContent = data.activeAntigravityListeners;
-      el("memoryCount").textContent = data.memoryCount ?? (memData.totalEntries || 0);
-      el("totalReplies").textContent = data.totalReplies;
-      el("listenerBadge").textContent =
-        data.activeAntigravityListeners > 0 ? "Listening" : "Online";
+  <!-- AUTH MODAL -->
+  <div class="modal-backdrop" id="authModal">
+    <div class="modal-card">
+      <h2 data-i18n="unlockTitle">Unlock Control Center</h2>
+      <p class="kpi-label">Enter your Bearer Token or Passkey to connect.</p>
+      <form id="authForm" class="col" style="margin-top: 12px;">
+        <input id="authInput" type="password" placeholder="Token / Passkey" />
+        <div class="row" style="justify-content: flex-end;">
+          <button class="btn" id="authCancelBtn" type="button">Cancel</button>
+          <button class="btn primary" type="submit" data-i18n="unlockBtn">Unlock</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
-      if (!promptLoaded) {
-        el("defaultPrompt").value = data.defaultPrompt || "";
-        promptLoaded = true;
-      }
-      if (!goalLoaded) {
-        el("sharedGoal").value = data.sharedGoal?.goal || "";
-        goalLoaded = true;
-      }
-
-      renderAgents(agents);
-      syncAgentDropdowns(agents);
-
-      const memEl = el("memoryList");
-      memEl.innerHTML = "";
-      if (!memData.entries || memData.entries.length === 0) {
-        memEl.innerHTML = '<div class="hint">No shared memory entries yet.</div>';
-      } else {
-        for (const m of memData.entries) {
-          const row = document.createElement("div");
-          row.className = "event";
-          row.style.display = "flex";
-          row.style.justifyContent = "space-between";
-          row.style.alignItems = "center";
-          row.style.gap = "8px";
-          row.innerHTML = `
-            <div><strong>${escapeHtml(m.key)}</strong>: ${escapeHtml(m.summary)} <span class="hint">(${escapeHtml(m.author)})</span></div>
-            <button class="secondary small" data-del-mem="${escapeHtml(m.key)}">Delete</button>
-          `;
-          memEl.appendChild(row);
-        }
-        memEl.querySelectorAll("[data-del-mem]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            await fetch(`/api/memory/${encodeURIComponent(btn.getAttribute("data-del-mem"))}`, {
-              method: "DELETE",
-            });
-            refresh();
-          });
-        });
-      }
-
-      const eventsEl = el("events");
-      eventsEl.innerHTML = "";
-      for (const ev of [...(data.recentEvents || [])].reverse()) {
-        const div = document.createElement("div");
-        div.className = `event ${ev.type}`;
-        div.innerHTML = `
-          <div class="meta">${escapeHtml(ev.type).toUpperCase()} • ${new Date(ev.timestamp).toLocaleTimeString()}</div>
-          <div>${escapeHtml(ev.preview || "")}</div>
-        `;
-        eventsEl.appendChild(div);
-      }
-    }
-
-    el("saveGoalBtn").addEventListener("click", async () => {
-      const res = await fetch("/api/goal", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ goal: el("sharedGoal").value }),
-      });
-      el("goalSavedHint").textContent = res.ok ? "Saved!" : "Failed";
-      setTimeout(() => (el("goalSavedHint").textContent = ""), 2500);
-    });
-
-    el("savePromptBtn").addEventListener("click", async () => {
-      const res = await fetch("/api/default-prompt", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: el("defaultPrompt").value }),
-      });
-      el("promptSavedHint").textContent = res.ok ? "Saved!" : "Failed";
-      setTimeout(() => (el("promptSavedHint").textContent = ""), 2500);
-    });
-
-    el("clearPromptBtn").addEventListener("click", async () => {
-      el("defaultPrompt").value = "";
-      await fetch("/api/default-prompt", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: "" }),
-      });
-      el("promptSavedHint").textContent = "Cleared";
-      setTimeout(() => (el("promptSavedHint").textContent = ""), 2500);
-    });
-
-    el("addAgentBtn").addEventListener("click", async () => {
-      const alias = el("newAlias").value.trim();
-      const role = el("newRole").value;
-      await fetch("/api/agents/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ alias, role, isLeader: role === "leader" }),
-      });
-      el("newAlias").value = "";
-      refresh();
-    });
-
-    el("sendBtn").addEventListener("click", async () => {
-      const message = el("instruction").value.trim();
-      if (!message) return;
-      const from = el("fromAgent").value || "leader";
-      const to = el("toAgent").value || "default";
-      const res = await fetch("/api/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from, to, message }),
-      });
-      if (res.ok) {
-        el("instruction").value = "";
-        el("sendStatus").textContent = `Sent to ${to}`;
-        setTimeout(() => (el("sendStatus").textContent = ""), 2500);
-        refresh();
-      }
-    });
-
-    el("saveMemBtn").addEventListener("click", async () => {
-      const key = el("memKey").value.trim();
-      const value = el("memVal").value.trim();
-      if (!key || !value) return;
-      await fetch("/api/memory", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key, value, author: el("fromAgent").value || "user" }),
-      });
-      el("memKey").value = "";
-      el("memVal").value = "";
-      refresh();
-    });
-
-    function buildSetupPrompt() {
-      const origin = window.location.origin;
-      const alias = (el("setupAlias").value || "new-agent").trim();
-      const type = el("setupType").value;
-      const token = (el("setupToken").value || "").trim() || "<YOUR_LUNGABRIDGE_TOKEN>";
-      const mcpUrl = `${origin}/mcp2?token=${encodeURIComponent(token)}&alias=${encodeURIComponent(alias)}`;
-
-      if (type === "antigravity") {
-        return [
-          `Connect yourself to the LUNGABRIDGE Multi-Agent Hub automatically:`,
-          ``,
-          `1. Add this Streamable HTTP MCP server to ~/.gemini/config/mcp_config.json (or Antigravity MCP Servers):`,
-          `{`,
-          `  "mcpServers": {`,
-          `    "lungabridge": {`,
-          `      "url": "${mcpUrl}"`,
-          `    }`,
-          `  }`,
-          `}`,
-          ``,
-          `2. Once connected, call these LUNGABRIDGE MCP tools:`,
-          `   - register_agent(alias="${alias}", clientName="antigravity")`,
-          `   - get_goal() and search_memory(limit=10) to load the team's current goal and shared memory`,
-          `   - wait_for_agent_messages(agent="${alias}", timeoutSeconds=300) to listen for tasks`,
-          ``,
-          `3. While working on any task:`,
-          `   - Call report_progress(currentStep, percent, etaSeconds, channel="${alias}")`,
-          `   - Save important findings with save_memory(key, value, summary, author="${alias}")`,
-          `   - Send your final answer with reply_to_muse(message, instructionId, channel="${alias}")`,
-        ].join("\n");
-      }
-
-      if (type === "remote") {
-        return [
-          `STEP 1 (Add Connector in ChatGPT / Claude Settings first — a prompt alone cannot connect a new MCP server):`,
-          `- ChatGPT: Settings -> Connectors / Apps -> Create -> MCP Server`,
-          `- URL: ${origin}/mcp2?alias=${encodeURIComponent(alias)}`,
-          `- Auth: Bearer Token -> ${token} (or if "No Auth", append &token=${encodeURIComponent(token)} to the URL)`,
-          ``,
-          `STEP 2 (Enable the LUNGABRIDGE connector in a new chat, then paste this prompt):`,
-          `Using your connected LUNGABRIDGE MCP tools:`,
-          `1. Call register_agent(alias="${alias}", clientName="${alias}") so you appear in the hub.`,
-          `2. Call list_agents() to see connected agents and who the Leader is.`,
-          `3. Call get_goal() and search_memory(limit=10) to sync with the team's shared goal & memory.`,
-          `4. Use send_to_agent(from="${alias}", to="<target_alias>", message="...", waitForReply=true) to collaborate, and get_status(channel="<target_alias>") to check live progress.`,
-        ].join("\n");
-      }
-
-      return [
-        `Connect this CLI / REST agent to LUNGABRIDGE (${origin}):`,
-        ``,
-        `Headers: Authorization: Bearer ${token}`,
-        ``,
-        `1. Register: POST ${origin}/api/agents/register  {"alias":"${alias}","role":"worker","clientName":"cli"}`,
-        `2. Read goal & memory: GET ${origin}/api/goal  and  GET ${origin}/api/memory?limit=10`,
-        `3. Wait for tasks: GET ${origin}/api/wait?channel=${encodeURIComponent(alias)}&timeoutSeconds=240`,
-        `4. Report progress: POST ${origin}/api/progress  {"instructionId":"<id>","channel":"${alias}","currentStep":"...","percent":50}`,
-        `5. Reply: POST ${origin}/api/reply  {"instructionId":"<id>","channel":"${alias}","status":"completed","message":"..."}`,
-      ].join("\n");
-    }
-
-    function updateSetupPrompt() {
-      el("setupPromptBox").value = buildSetupPrompt();
-    }
-
-    el("toggleSetupBtn").addEventListener("click", () => {
-      el("setupSection").classList.toggle("hidden");
-      updateSetupPrompt();
-    });
-    el("closeSetupBtn").addEventListener("click", () => {
-      el("setupSection").classList.add("hidden");
-    });
-    el("setupAlias").addEventListener("input", updateSetupPrompt);
-    el("setupType").addEventListener("change", updateSetupPrompt);
-    el("setupToken").addEventListener("input", updateSetupPrompt);
-    el("copySetupBtn").addEventListener("click", async () => {
-      updateSetupPrompt();
-      await navigator.clipboard.writeText(el("setupPromptBox").value);
-      el("copySetupHint").textContent = "Copied!";
-      setTimeout(() => (el("copySetupHint").textContent = ""), 2500);
-    });
-
-    checkSession();
-  </script>
+  <div class="toast-stack" id="toastStack"></div>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

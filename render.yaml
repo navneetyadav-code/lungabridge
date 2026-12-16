@@ -3,7 +3,7 @@ services:
     name: lungabridge
     runtime: docker
     plan: free
-    healthCheckPath: /
+    healthCheckPath: /health
     envVars:
       - key: LUNGABRIDGE_TOKEN
         generateValue: true

@@ -23,9 +23,9 @@ export function createMcpServer(store, dispatcher = null, chatReader = null) {
         timeoutSeconds: z
           .number()
           .min(1)
-          .max(600)
+          .max(900)
           .optional()
-          .describe("Maximum seconds to wait for a new instruction (default: 120)"),
+          .describe("Maximum seconds to wait for a new instruction (default: 120, max: 900)"),
       },
     },
     async ({ channel = "default", timeoutSeconds = 120 }) => {
@@ -476,16 +476,19 @@ export function createMcpServer(store, dispatcher = null, chatReader = null) {
     {
       title: "Register Agent Alias",
       description:
-        "Registers an AI client (Antigravity, Muse, ChatGPT, Claude, etc.) with a human-readable alias and optional leader flag.",
+        "Registers or reconnects an AI client with an auto-assigned unique alias (if omitted), capabilities, and optional leader flag without creating duplicates.",
       inputSchema: {
         alias: z.string().optional().describe("Preferred alias (auto-assigned if omitted)"),
+        clientKey: z.string().optional().describe("Stable client key so reconnections reuse the same agent"),
         role: z.string().optional().describe("Role label (e.g., 'leader', 'coder', 'reviewer')"),
         clientName: z.string().optional().describe("Client type name (e.g., 'antigravity', 'chatgpt')"),
+        capabilities: z.array(z.string()).optional().describe("Capabilities list (e.g., ['git', 'browser', 'python'])"),
+        language: z.string().optional().describe("Preferred UI/response language code (e.g., 'en', 'hi', 'es')"),
         isLeader: z.boolean().optional().describe("Set as the Leader agent (default: false unless first agent)"),
       },
     },
-    async ({ alias, role, clientName, isLeader = false }) => {
-      const agent = store.registerAgent({ alias, role, clientName, isLeader });
+    async ({ alias, clientKey, role, clientName, capabilities, language, isLeader = false }) => {
+      const agent = store.registerAgent({ alias, clientKey, role, clientName, capabilities, language, isLeader });
       return { content: [{ type: "text", text: JSON.stringify({ registered: true, agent }, null, 2) }] };
     }
   );
@@ -773,6 +776,135 @@ export function createMcpServer(store, dispatcher = null, chatReader = null) {
       const deleted = store.deleteMemory(key);
       return { content: [{ type: "text", text: JSON.stringify({ deleted, key }, null, 2) }] };
     }
+  );
+
+  server.registerTool(
+    "list_tasks",
+    {
+      title: "List Tasks",
+      description: "Lists recent tasks across channels with traceId, status, and progress.",
+      inputSchema: {
+        channel: z.string().optional().describe("Optional channel/alias filter"),
+        limit: z.number().int().min(1).max(200).optional().describe("Max tasks to return (default: 40)"),
+      },
+    },
+    async ({ channel, limit = 40 }) => {
+      const tasks = store.listTasks({ channel, limit });
+      return { content: [{ type: "text", text: JSON.stringify({ count: tasks.length, tasks }, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "route_by_capability",
+    {
+      title: "Route Task by Capability",
+      description: "Finds an agent matching a capability tag and sends it an instruction.",
+      inputSchema: {
+        capability: z.string().min(1).describe("Required capability tag (e.g., 'python', 'browser', 'git')"),
+        from: z.string().optional().describe("Sender alias"),
+        message: z.string().min(1).describe("Instruction to send"),
+        priority: z.enum(["low", "normal", "high"]).optional(),
+      },
+    },
+    async ({ capability, from = "leader", message, priority = "normal" }) => {
+      const matches = store.findAgentsByCapability(capability);
+      if (matches.length === 0) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `No agent registered with capability "${capability}"` }],
+        };
+      }
+      const target = matches.find((a) => a.status === "connected") || matches[0];
+      const { item } = store.addInstruction({
+        instruction: message,
+        channel: target.alias,
+        sender: from,
+        to: target.alias,
+        priority,
+        applyDefault: true,
+      });
+      return {
+        content: [{ type: "text", text: JSON.stringify({ routedTo: target.alias, item }, null, 2) }],
+      };
+    }
+  );
+
+  // --- MCP Resources (Readable live bridge state) ---
+
+  server.registerResource(
+    "shared-goal",
+    "lungabridge://goal",
+    {
+      title: "Shared Goal & Milestones",
+      description: "Current shared goal and milestones for all connected agents",
+      mimeType: "application/json",
+    },
+    async (uri) => ({
+      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(store.getGoal(), null, 2) }],
+    })
+  );
+
+  server.registerResource(
+    "connected-agents",
+    "lungabridge://agents",
+    {
+      title: "Connected Agents Registry",
+      description: "Live list of registered agents, aliases, capabilities, and status",
+      mimeType: "application/json",
+    },
+    async (uri) => ({
+      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(store.listAgents(), null, 2) }],
+    })
+  );
+
+  server.registerResource(
+    "default-prompt",
+    "lungabridge://default-prompt",
+    {
+      title: "Global Default Prompt",
+      description: "Global instruction prefix applied to bridged tasks",
+      mimeType: "text/plain",
+    },
+    async (uri) => ({
+      contents: [{ uri: uri.href, mimeType: "text/plain", text: store.getDefaultPrompt() || "(empty)" }],
+    })
+  );
+
+  server.registerResource(
+    "recent-tasks",
+    "lungabridge://tasks",
+    {
+      title: "Recent Tasks",
+      description: "Recent tasks and trace status across channels",
+      mimeType: "application/json",
+    },
+    async (uri) => ({
+      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(store.listTasks({ limit: 30 }), null, 2) }],
+    })
+  );
+
+  // --- MCP Prompts (Reusable coordination templates) ---
+
+  server.registerPrompt(
+    "coordinate_swarm",
+    {
+      title: "Coordinate Multi-Agent Swarm",
+      description: "Generates a structured coordination plan for delegating work across connected agents.",
+      argsSchema: {
+        objective: z.string().describe("Main objective to accomplish"),
+      },
+    },
+    ({ objective }) => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Coordinate connected LUNGABRIDGE agents to achieve: "${objective}".\n1. Call list_agents to inspect capabilities.\n2. Save key context via save_memory.\n3. Delegate sub-tasks with send_to_agent or route_by_capability.\n4. Track completion via list_tasks.`,
+          },
+        },
+      ],
+    })
   );
 
   return server;

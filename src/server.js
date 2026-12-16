@@ -11,11 +11,12 @@ import { createChatReader } from "./chatReader.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
-const DEFAULT_PERSIST_PATH = path.resolve(__dirname, "..", "data", "bridge-state.json");
+const DEFAULT_PERSIST_PATH = path.resolve(__dirname, "..", "data", "lungabridge.db");
 
 export function createBridgeApp({
   authToken = process.env.LUNGABRIDGE_TOKEN || "",
   passKey = process.env.PASS_KEY || "",
+  allowedOrigins = process.env.LUNGABRIDGE_ALLOWED_ORIGINS || "",
   dispatcher = null,
   chatReader = null,
   localBridgeUrl = process.env.LOCALBRIDGE_TARGET_URL || "http://127.0.0.1:3000/mcp",
@@ -25,6 +26,10 @@ export function createBridgeApp({
   const store = new BridgeStore({ persistPath });
   const transports = new Map();
   const uiSessionSecret = authToken || passKey || randomUUID();
+  const originAllowlist = String(allowedOrigins || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 
   function safeEqualStr(a, b) {
     const bufA = Buffer.from(String(a || ""), "utf8");
@@ -68,13 +73,18 @@ export function createBridgeApp({
 
   app.use(express.json({ limit: "2mb" }));
 
-  // Allow local browser / remote Muse clients to connect without CORS issues
+  // CORS & Optional Origin Validation (DNS Rebinding Defense)
   app.use((req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const reqOrigin = req.headers.origin;
+    if (originAllowlist.length > 0 && reqOrigin && !originAllowlist.includes(reqOrigin)) {
+      res.status(403).json({ error: "Forbidden: Origin not allowed" });
+      return;
+    }
+    res.setHeader("Access-Control-Allow-Origin", originAllowlist.length > 0 && reqOrigin ? reqOrigin : "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Content-Type, Accept, Authorization, mcp-session-id, Last-Event-ID"
+      "Content-Type, Accept, Authorization, mcp-session-id, Last-Event-ID, x-agent-key"
     );
     res.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
     if (req.method === "OPTIONS") {
@@ -82,6 +92,48 @@ export function createBridgeApp({
       return;
     }
     next();
+  });
+
+  // A2A Discovery: /.well-known/agent-card.json
+  app.get("/.well-known/agent-card.json", (req, res) => {
+    const proto = req.headers["x-forwarded-proto"] || req.protocol || "http";
+    const host = req.headers["x-forwarded-host"] || req.get("host");
+    const baseUrl = `${proto}://${host}`;
+    res.json({
+      name: "LUNGABRIDGE",
+      version: "2.0.0",
+      description: "Multi-agent MCP Streamable HTTP + REST + SSE orchestration hub",
+      protocols: ["mcp-streamable-http", "a2a-card", "rest", "sse"],
+      endpoints: {
+        mcp: `${baseUrl}/mcp2`,
+        events: `${baseUrl}/api/events`,
+        poll: `${baseUrl}/api/poll`,
+        tasks: `${baseUrl}/api/tasks`,
+        agents: `${baseUrl}/api/agents`,
+      },
+      agents: store.listAgents().map((a) => ({
+        id: a.id,
+        alias: a.alias,
+        role: a.role,
+        capabilities: a.capabilities,
+        status: a.status,
+        isLeader: a.isLeader,
+      })),
+    });
+  });
+
+  // Public Health Check (for Render & external keep-alive pingers, no auth required)
+  app.get(["/health", "/healthz"], (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      status: "healthy",
+      service: "lungabridge",
+      uptimeSeconds: Math.round(process.uptime()),
+      storage: store.persistPath ? "sqlite" : "sqlite-memory",
+      agentsCount: store.listAgents().length,
+      activeMcpSessions: transports.size,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   // Optional Bearer token authentication for MCP / API, plus UI session cookie for Web UI
@@ -224,6 +276,15 @@ export function createBridgeApp({
 
           const clientInfoName = String(req.body?.params?.clientInfo?.name || "mcp-client").trim();
           const preferredAlias = typeof req.query.alias === "string" ? req.query.alias.trim() : "";
+          const explicitKey =
+            (typeof req.headers["x-agent-key"] === "string" && req.headers["x-agent-key"].trim()) ||
+            (typeof req.query.agentKey === "string" && req.query.agentKey.trim()) ||
+            "";
+          const clientKey =
+            explicitKey ||
+            (clientInfoName && clientInfoName !== "mcp-client"
+              ? `${clientInfoName}::${req.ip || "local"}`
+              : "");
           const resolvedAlias =
             preferredAlias || (clientInfoName && clientInfoName !== "mcp-client" ? clientInfoName : "");
 
@@ -232,7 +293,8 @@ export function createBridgeApp({
             onsessioninitialized: (newSessionId) => {
               transports.set(newSessionId, transport);
               store.registerAgent({
-                id: newSessionId,
+                sessionId: newSessionId,
+                clientKey,
                 alias: resolvedAlias,
                 clientName: clientInfoName,
               });
@@ -242,10 +304,7 @@ export function createBridgeApp({
           transport.onclose = () => {
             if (transport.sessionId) {
               transports.delete(transport.sessionId);
-              const agent = store.agents.get(transport.sessionId);
-              if (agent) {
-                agent.status = "offline";
-              }
+              store.disconnectSession(transport.sessionId);
             }
           };
 
@@ -516,9 +575,44 @@ export function createBridgeApp({
   });
 
   app.post("/api/agents/register", (req, res) => {
-    const { alias = "", role = "worker", clientName = "", isLeader = false } = req.body ?? {};
-    const agent = store.registerAgent({ alias, role, clientName, isLeader: Boolean(isLeader) });
+    const {
+      alias = "",
+      clientKey = "",
+      role = "worker",
+      clientName = "",
+      capabilities = [],
+      language = "auto",
+      isLeader = false,
+    } = req.body ?? {};
+    const agent = store.registerAgent({
+      alias,
+      clientKey,
+      role,
+      clientName,
+      capabilities,
+      language,
+      isLeader: Boolean(isLeader),
+    });
     res.status(201).json({ registered: true, agent });
+  });
+
+  app.post("/api/agents/:id/heartbeat", (req, res) => {
+    const agent = store.heartbeatAgent(req.params.id);
+    if (!agent) {
+      res.status(404).json({ error: "Agent not found" });
+      return;
+    }
+    res.json({ ok: true, agent });
+  });
+
+  app.patch("/api/agents/:id", (req, res) => {
+    const { capabilities, role, language } = req.body ?? {};
+    const agent = store.updateAgent(req.params.id, { capabilities, role, language });
+    if (!agent) {
+      res.status(404).json({ error: "Agent not found" });
+      return;
+    }
+    res.json({ updated: true, agent });
   });
 
   app.patch("/api/agents/:id/alias", (req, res) => {
@@ -663,6 +757,146 @@ export function createBridgeApp({
   app.delete("/api/memory/:key", (req, res) => {
     const deleted = store.deleteMemory(req.params.key);
     res.json({ deleted, key: req.params.key });
+  });
+
+  // --- Tasks, High-Frequency Long-Polling & Real-Time SSE Stream ---
+
+  app.get("/api/tasks", (req, res) => {
+    const channel = typeof req.query.channel === "string" && req.query.channel.trim()
+      ? req.query.channel.trim()
+      : null;
+    const limit = Number(req.query.limit || 50);
+    res.json({ tasks: store.listTasks({ channel, limit }) });
+  });
+
+  app.get("/api/all-messages", (req, res) => {
+    const channel = typeof req.query.channel === "string" && req.query.channel.trim()
+      ? req.query.channel.trim()
+      : null;
+    const limit = Number(req.query.limit || 120);
+    const messages = store.listAllMessages({ channel, limit });
+    res.json({ count: messages.length, messages });
+  });
+
+  app.post(["/api/tasks/:id/discard", "/api/messages/:id/discard"], (req, res) => {
+    const reason = typeof req.body?.reason === "string" ? req.body.reason : "Discarded by sender";
+    const item = store.discardMessage(req.params.id, reason);
+    if (!item) {
+      res.status(404).json({ error: "Message/prompt not found" });
+      return;
+    }
+    res.json({ discarded: true, item });
+  });
+
+  app.post("/api/tasks/:id/cancel", (req, res) => {
+    const reason = typeof req.body?.reason === "string" ? req.body.reason : "Cancelled by operator";
+    const task = store.cancelTask(req.params.id, reason);
+    if (!task) {
+      res.status(404).json({ error: "Task not found" });
+      return;
+    }
+    res.json({ cancelled: true, task });
+  });
+
+  app.post("/api/tasks/:id/retry", (req, res) => {
+    const result = store.retryTask(req.params.id);
+    if (!result) {
+      res.status(404).json({ error: "Task not found" });
+      return;
+    }
+    res.status(201).json({ retried: true, instruction: result.item });
+  });
+
+  app.post("/api/route", (req, res) => {
+    const { capability, from = "leader", message, priority = "normal" } = req.body ?? {};
+    if (!capability || !message) {
+      res.status(400).json({ error: "capability and message are required" });
+      return;
+    }
+    const matches = store.findAgentsByCapability(capability);
+    if (matches.length === 0) {
+      res.status(404).json({ error: `No agent with capability "${capability}"` });
+      return;
+    }
+    const target = matches.find((a) => a.status === "connected") || matches[0];
+    const { item } = store.addInstruction({
+      instruction: message,
+      channel: target.alias,
+      sender: from,
+      to: target.alias,
+      priority,
+      applyDefault: true,
+    });
+    res.status(201).json({ routedTo: target.alias, item });
+  });
+
+  app.get("/api/webhooks", (_req, res) => {
+    res.json({ webhooks: store.getWebhooks() });
+  });
+
+  app.post("/api/webhooks", (req, res) => {
+    try {
+      const hook = store.addWebhook(req.body ?? {});
+      res.status(201).json({ created: true, webhook: hook });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.delete("/api/webhooks/:id", (req, res) => {
+    const deleted = store.removeWebhook(req.params.id);
+    res.json({ deleted, id: req.params.id });
+  });
+
+  app.get("/api/metrics", (_req, res) => {
+    res.json({
+      ...store.getMetrics(),
+      activeMcpSessions: transports.size,
+    });
+  });
+
+  app.get("/api/poll", async (req, res) => {
+    const sinceSeq = Number(req.query.since || 0);
+    const timeoutMs = Number(req.query.timeoutMs || 25000);
+    const channel = String(req.query.channel || "default");
+    const result = await store.waitForEvents({ sinceSeq, timeoutMs });
+    res.json({
+      ...result,
+      status: store.getStatus(channel),
+      tasks: store.listTasks({ limit: 40 }),
+    });
+  });
+
+  app.get("/api/events", (req, res) => {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const sendSse = (event, data) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    const since = Number(req.query.since || 0);
+    if (since > 0) {
+      for (const evt of store.db.getAuditEventsSince(since, 50)) {
+        sendSse("bridge", evt);
+      }
+    } else {
+      sendSse("connected", { at: new Date().toISOString(), agents: store.listAgents().length });
+    }
+
+    const onEvent = (evt) => sendSse("bridge", evt);
+    store.on("event", onEvent);
+
+    const heartbeat = setInterval(() => {
+      sendSse("heartbeat", { at: new Date().toISOString() });
+    }, 15000);
+
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      store.off("event", onEvent);
+    });
   });
 
   return { app, store, transports };
